@@ -18,6 +18,12 @@ import test_macos_fskit_filesystems as filesystems
 
 
 class FSKitPreflightTests(unittest.TestCase):
+    def test_optimized_trial_stops_before_any_host_operations(self):
+        result = subprocess.run([sys.executable, "-B", "-O", lifecycle.__file__, "--help"],
+                                text=True, capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires Python assertions", result.stderr)
+
     def exercise(self, inventory, expected_error, mode=("--fskit-kernel-fat", "--isolated-host")):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "LambCrypt-FSKit.app"

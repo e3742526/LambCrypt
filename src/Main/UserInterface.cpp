@@ -175,9 +175,7 @@ namespace VeraCrypt
 				ShowInfo (LangString["NO_VOLUMES_MOUNTED"]);
 
 			BusyScope busy (this);
-			DismountVolumes (discovery.Volumes, ignoreOpenFiles, interactive);
-			if (!discovery.IsComplete())
-				throw VolumeDiscoveryFailed (SRC_POS, wstring (discovery.UnresolvedMounts.front()));
+			DismountDiscoveredVolumes (discovery.Volumes, discovery.UnresolvedMounts, ignoreOpenFiles, interactive);
 		}
 		catch (exception &e)
 		{
@@ -377,6 +375,29 @@ namespace VeraCrypt
 
 		if (!unconfirmedCleanups.empty())
 			ThrowUnconfirmedCleanups (unconfirmedCleanups, wstring());
+	}
+
+	void UserInterface::DismountDiscoveredVolumes (const VolumeInfoList &volumes, const list <DirectoryPath> &unresolved,
+		bool ignoreOpenFiles, bool interactive, bool emergencyCleanup) const
+	{
+		if (unresolved.empty())
+			return DismountVolumes (volumes, ignoreOpenFiles, interactive, emergencyCleanup);
+
+		// Discovery and teardown can fail independently. Keep the cleanup
+		// warning actionable even when another service was unreadable.
+		const wstring missing = unresolved.front();
+		try { DismountVolumes (volumes, ignoreOpenFiles, interactive, emergencyCleanup); }
+		catch (const DismountServiceCleanupFailed &e)
+		{
+			throw DismountServiceCleanupFailed (e.what(), e.GetSubject() + L"\n\n"
+				+ ExceptionToMessage (VolumeDiscoveryFailed (SRC_POS, missing)).ToStdWstring());
+		}
+		catch (const UserAbort &) { throw VolumeDiscoveryFailed (SRC_POS, missing); }
+		catch (const exception &e)
+		{
+			throw VolumeDiscoveryFailed (SRC_POS, missing + L"\n\n" + ExceptionToMessage (e).ToStdWstring());
+		}
+		throw VolumeDiscoveryFailed (SRC_POS, missing);
 	}
 
 	void UserInterface::DisplayVolumeProperties (const VolumeInfoList &volumes) const
@@ -852,6 +873,13 @@ namespace VeraCrypt
 		ShowString (message);
 	}
 
+#ifdef VC_MACOSX_FSKIT
+	struct FSKitDeviceAccessDenied : ErrorMessage
+	{
+		FSKitDeviceAccessDenied () : ErrorMessage (SRC_POS, LangString["FSKIT_DEVICE_ACCESS"]) { }
+	};
+#endif
+
 	VolumeInfoList UserInterface::MountAllDeviceHostedVolumes (MountOptions &options) const
 	{
 		BusyScope busy (this);
@@ -953,7 +981,7 @@ namespace VeraCrypt
 
 #ifdef VC_MACOSX_FSKIT
 		if (deviceAccessDenied && newMountedVolumes.empty())
-			throw_err (LangString["FSKIT_DEVICE_ACCESS"]);
+			throw FSKitDeviceAccessDenied();
 #endif
 		if (newMountedVolumes.empty())
 		{
@@ -1462,6 +1490,9 @@ const FileManager fileManagers[] = {
 
 
 				VolumeInfoList mountedVolumes;
+#ifdef VC_MACOSX_FSKIT
+				bool deviceScanFailed = false;
+#endif
 				switch (cmdLine.ArgCommand)
 				{
 				case CommandId::AutoMountDevices:
@@ -1473,26 +1504,50 @@ const FileManager fileManagers[] = {
 						if (cmdLine.ArgCommand == CommandId::AutoMountDevices || cmdLine.ArgCommand == CommandId::AutoMountDevicesFavorites)
 						{
 							MountOptions deviceMountOptions (autoMountOptions);
-							if (Preferences.NonInteractive)
-								mountedVolumes = UserInterface::MountAllDeviceHostedVolumes (deviceMountOptions);
-							else
-								mountedVolumes = MountAllDeviceHostedVolumes (deviceMountOptions);
+#ifdef VC_MACOSX_FSKIT
+							try
+#endif
+							{
+								if (Preferences.NonInteractive)
+									mountedVolumes = UserInterface::MountAllDeviceHostedVolumes (deviceMountOptions);
+								else
+									mountedVolumes = MountAllDeviceHostedVolumes (deviceMountOptions);
+							}
+#ifdef VC_MACOSX_FSKIT
+							catch (const FSKitDeviceAccessDenied &)
+							{
+								// Direct device access is independent of file favorites.
+								if (cmdLine.ArgCommand != CommandId::AutoMountDevicesFavorites)
+									throw;
+								deviceScanFailed = true;
+							}
+#endif
 						}
 
 						if (cmdLine.ArgCommand == CommandId::AutoMountFavorites || cmdLine.ArgCommand == CommandId::AutoMountDevicesFavorites)
 						{
 							MountOptions favoriteMountOptions (autoMountOptions);
-							foreach (shared_ptr <VolumeInfo> v, MountAllFavoriteVolumes(favoriteMountOptions))
-								mountedVolumes.push_back (v);
+#ifdef VC_MACOSX_FSKIT
+							try
+#endif
+							{
+								foreach (shared_ptr <VolumeInfo> v, MountAllFavoriteVolumes(favoriteMountOptions))
+									mountedVolumes.push_back (v);
+							}
+#ifdef VC_MACOSX_FSKIT
+							catch (...)
+							{
+								if (deviceScanFailed)
+									ShowWarning ("FSKIT_DEVICE_ACCESS");
+								throw;
+							}
+#endif
 						}
 					}
 					break;
 
-
-					break;
-
 				case CommandId::MountVolume:
-					if (Preferences.OpenExplorerWindowAfterMount)
+					if (Preferences.OpenExplorerWindowAfterMount && cmdLine.ArgMountOptions.Path)
 					{
 						// Open explorer window for an already mounted volume
 						shared_ptr <VolumeInfo> mountedVolume = Core->GetMountedVolume (*cmdLine.ArgMountOptions.Path);
@@ -1543,6 +1598,10 @@ const FileManager fileManagers[] = {
 					}
 					ShowInfo (message);
 				}
+#ifdef VC_MACOSX_FSKIT
+				if (deviceScanFailed)
+					throw FSKitDeviceAccessDenied();
+#endif
 			}
 			return true;
 
@@ -1589,12 +1648,11 @@ const FileManager fileManagers[] = {
 			return true;
 
 		case CommandId::DismountVolumes:
-			DismountVolumes (cmdLine.ArgVolumes, cmdLine.ArgForce, !Preferences.NonInteractive
+			DismountDiscoveredVolumes (cmdLine.ArgVolumes, cmdLine.ArgUnresolvedMounts, cmdLine.ArgForce, !Preferences.NonInteractive
 #ifdef TC_LINUX
 				, cmdLine.ArgEmergencyUnmount
 #endif
 				);
-			if (!cmdLine.ArgUnresolvedMounts.empty()) throw VolumeDiscoveryFailed (SRC_POS, wstring (cmdLine.ArgUnresolvedMounts.front()));
 			return true;
 
 		case CommandId::DisplayVersion:

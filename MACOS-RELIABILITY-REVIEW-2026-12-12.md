@@ -4,6 +4,8 @@
 
 **Repair update, 12 December 2026.** All twelve findings now have local changes. The [repair log](docs/patch-logs/2026-12-12-macos-reliability.md) maps each finding to the changes, focused tests and remaining live checks. The original assessment below describes the pre-repair revision. Its line numbers and test results refer to `6e6650dc`. The November host's launch state still needs verification on a dedicated Mac.
 
+The [follow-up audit](docs/patch-logs/2026-12-12-reliability-follow-up.md) records additional fixes for mount confirmation, combined commands, partial discovery and the installed-app trial.
+
 ## Decision
 
 **Keep the working installation available. Treat the FSKit replacement as a trial until the installed copy completes a write, dismount and read-only remount on the intended Mac.** The latest recorded installation passed registration and enablement checks, then failed its first mount. That result is specific to the November test host. The code has useful protections against stale disks and incomplete teardown, and the focused checks below passed on a newer SDK. They cannot establish whether the installed extension launches today.

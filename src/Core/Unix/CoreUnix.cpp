@@ -1470,7 +1470,7 @@ namespace VeraCrypt
 		auto ready = [&] {
 			return volume->Discovery == VolumeInfo::ImageAttached && !disk.IsEmpty()
 				&& volume->DiskImageDevice == disk && !volume->VirtualDevice.IsEmpty()
-				&& (attachOnly || !volume->MountPoint.IsEmpty());
+				&& attachOnly == volume->MountPoint.IsEmpty();
 		};
 		if (ready()) return true;
 		try
@@ -1833,6 +1833,10 @@ namespace VeraCrypt
 			if (!ready)
 			{
 				pendingConfirmation = true;
+				if (options.NoFilesystem && mountedVolume->Discovery == VolumeInfo::ImageAttached
+					&& !mountedVolume->MountPoint.IsEmpty())
+					throw VolumeDiscoveryFailed (SRC_POS, wstring (*options.Path)
+						+ L"\nmacOS mounted a filesystem during an attach-only request. Check the volume list and unmount it before retrying.");
 				throw VolumeDiscoveryFailed (SRC_POS, wstring (*options.Path)
 					+ (mountedVolume->Discovery == VolumeInfo::ImageAbsent
 						? L"\nThe image is absent. Check the volume list and unmount any remaining entry."

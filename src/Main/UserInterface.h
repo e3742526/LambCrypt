@@ -110,6 +110,8 @@ namespace VeraCrypt
 
 	protected:
 		UserInterface ();
+		void DismountDiscoveredVolumes (const VolumeInfoList &volumes, const list <DirectoryPath> &unresolved,
+			bool ignoreOpenFiles, bool interactive, bool emergencyCleanup = false) const;
 		virtual shared_ptr <VolumeInfo> MountVolumeWithProtectionRecovery (MountOptions &options, const PasswordException &protectionError) const { return MountVolume (options); }
 		virtual bool OnExceptionInMainLoop () { throw; }
 		virtual void OnUnhandledException ();

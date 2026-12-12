@@ -2539,8 +2539,7 @@ namespace VeraCrypt
 			else
 				routine.ExecutionCode();
 			if (interactive && routine.Result.Volumes.empty() && routine.Result.IsComplete()) ShowInfo (LangString["NO_VOLUMES_MOUNTED"]);
-			DismountVolumes (routine.Result.Volumes, ignoreOpenFiles, interactive);
-			if (!routine.Result.IsComplete()) throw VolumeDiscoveryFailed (SRC_POS, wstring (routine.Result.UnresolvedMounts.front()));
+			DismountDiscoveredVolumes (routine.Result.Volumes, routine.Result.UnresolvedMounts, ignoreOpenFiles, interactive);
 		}
 		catch (exception &e) { if (interactive) ShowError (e); else SystemLog::WriteException (e); }
 	}

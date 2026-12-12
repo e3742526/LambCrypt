@@ -111,6 +111,7 @@ def check_dismount_reporting(work, build_dir):
     start = source.index("\tvoid UserInterface::DismountVolumes")
     helper = source.find("\tstatic void ThrowUnconfirmedCleanups")
     method = source[helper if 0 <= helper < start else start:end]
+    command = source[source.index("\t\tcase CommandId::DismountVolumes:"):source.index("\t\tcase CommandId::DisplayVersion:", source.index("\t\tcase CommandId::DismountVolumes:"))]
     gui = (ROOT / "src/Main/GraphicUserInterface.cpp").read_text()
     auto_dismount = gui[gui.index("\tvoid GraphicUserInterface::AutoDismountVolumes"):
                         gui.index("\tvoid GraphicUserInterface::BackupVolumeHeaders")]
@@ -172,6 +173,16 @@ class UserInterface {
 public:
     struct BusyScope { BusyScope (const UserInterface *) {} };
     void DismountVolumes (VolumeInfoList volumes, bool ignoreOpenFiles, bool interactive, bool emergencyCleanupRequested = false) const;
+    void DismountDiscoveredVolumes (const VolumeInfoList &, const list<DirectoryPath> &, bool, bool, bool = false) const;
+    bool UnmountCommand(VolumeInfoList selected) {
+        enum class CommandId { DismountVolumes };
+        struct Args { VolumeInfoList ArgVolumes; bool ArgForce; list<DirectoryPath> ArgUnresolvedMounts; };
+        Args cmdLine{selected, false, {DirectoryPath("/missing")}};
+        switch (CommandId::DismountVolumes) {
+""" + command + r"""
+        }
+        return false;
+    }
     shared_ptr <VolumeInfo> DismountVolumeThread (shared_ptr <VolumeInfo> volume, bool force, bool = true) const {
         if (force) Forced += wstring(volume->Path);
         CacheStateMatchedAtUnmount &= VolumePasswordCache::IsEmpty() == ExpectEmptyCacheAtUnmount
@@ -192,7 +203,7 @@ public:
     void ShowWarning (const std::wstring &) const {}
     void ShowInfo (const std::wstring &text) const { Info = text; }
     static wxString ExceptionToMessage (const exception &e) { return StringConverter::ToExceptionString (e); }
-    struct { bool Verbose; } Preferences = { false };
+    struct { bool Verbose; bool NonInteractive; } Preferences = { false, false };
 };
 class GraphicUserInterface : public UserInterface {
 public:
@@ -284,6 +295,24 @@ int Run () {
     single.DismountVolumes(one, false, true);
     Require (Forced == L"A" && Prompt.find(L"A\n\n") == 0, "single force did not name its target");
     std::cout << "PASS: explicit confirmation covers only the named busy volumes\n";
+    for (auto outcome : {Unmounted, Busy, Failed, Unconfirmed}) {
+        Forced.clear();
+        ForceAnswer = false;
+        Plan[L"A"] = {outcome};
+        bool partial = false;
+        try { single.UnmountCommand(one); }
+        catch (const VolumeDiscoveryFailed &error) {
+            partial = Has(error.GetSubject(), L"/missing")
+                && (outcome != Failed || Has(error.GetSubject(), L"ParameterIncorrect"));
+        }
+        catch (const DismountServiceCleanupFailed &error) {
+            partial = outcome == Unconfirmed && Has(error.GetSubject(), L"/missing")
+                && Has(error.GetSubject(), L"service of A");
+        }
+        catch (...) {}
+        Require(partial && Forced.empty() && Plan[L"A"].empty(), "incomplete inventory lost during unmount");
+    }
+    std::cout << "PASS: partial inventory remains visible on success, cancellation, error and pending cleanup\n";
     CheckAutoDismountCache();
     return 0;
 }

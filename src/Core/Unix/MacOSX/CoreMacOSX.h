@@ -38,7 +38,8 @@ namespace VeraCrypt
 	private:
 		CoreMacOSX (const CoreMacOSX &);
 		CoreMacOSX &operator= (const CoreMacOSX &);
-		void UpdateMountedVolumeInfo (shared_ptr <VolumeInfo> volume, const string &inventory) const;
+		void UpdateMountedVolumeInfo (shared_ptr <VolumeInfo> volume, const string &inventory,
+			const MountedFilesystemList *mounts = nullptr) const;
 		shared_ptr <VolumeInfo> ValidateMountedVolume (shared_ptr <VolumeInfo> volume) const;
 	};
 }
