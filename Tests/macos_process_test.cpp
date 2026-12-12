@@ -3,6 +3,7 @@
 // privilege changes, or installed VeraCrypt services are involved.
 #include "Platform/Platform.h"
 #include "Platform/Unix/Process.h"
+#include "Platform/Unix/OperationDeadline.h"
 #include <cerrno>
 #include <chrono>
 #include <fcntl.h>
@@ -64,6 +65,16 @@ int main (int argc, char **argv)
 		close (nullFd);
 		int before = DescriptorCount();
 		bool completionUnconfirmed = true;
+		{
+			OperationDeadline outer (OperationDeadline::Clock::now() + std::chrono::milliseconds (150));
+			OperationDeadline nested (OperationDeadline::Clock::now() + std::chrono::seconds (30));
+			try { Process::ExecuteBounded (argv[0], { "silent" }, 30000); throw std::runtime_error ("missing shared deadline"); }
+			catch (TimeOut &) { }
+			Require (outer.Expired(), "outer budget did not govern child wait");
+			try { Process::ExecuteBounded (argv[0], { "success" }, 1000, completionUnconfirmed); throw std::runtime_error ("started after deadline"); }
+			catch (TimeOut &) { Require (!completionUnconfirmed, "expired budget started a second child"); }
+		}
+		Require (!OperationDeadline::Active(), "deadline leaked to later operations");
 		std::cout << "process: success" << std::endl;
 		Require (Process::ExecuteBounded (argv[0], { "success" }, 1000, completionUnconfirmed) == "complete"
 			&& !completionUnconfirmed, "output/descriptor isolation or normal exit not reported");

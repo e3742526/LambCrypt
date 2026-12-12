@@ -37,22 +37,14 @@ README has the full build reference.</p>
 <h2>macOS</h2>
 <p>You need an Apple silicon Mac running macOS 26 or later.</p>
 <ol>
-<li>Install the Xcode Command Line Tools and <a href="https://brew.sh">Homebrew</a>, then the build
-dependencies:
-<pre>xcode-select --install
-brew install wxwidgets</pre></li>
-<li>Configure the Apple Development identity and the FSKit Module provisioning profile for your
-Mac using the integrator checklist in the project's <code>FSKIT-MIGRATION.md</code>. Source your
-private signing environment and build the app:
-<pre>git clone https://github.com/e3742526/LambCrypt.git
-cd LambCrypt
-./src/Build/build_lambcrypt_macosx.sh -b -s</pre>
-The app is written to <code>src/Main/LambCrypt-FSKit.app</code>. A <code>-b</code> build uses Homebrew's
-wxWidgets, so keep that package installed.</li>
-<li>Copy the signed app to <code>/Applications</code> and open it. In <em>System Settings &gt;
-General &gt; Login Items &amp; Extensions &gt; By Category &gt; File System Extensions</em>, enable
-<strong>LambCrypt FSKit</strong>.</li>
-<li>Run the built-in algorithm self-tests and verify a mount and dismount using a disposable volume.</li>
+<li>Follow <code>fskit-reactivation-runbook.md</code> in the project checkout. Prepare Xcode, a static
+wxWidgets build, your Apple Development identity and the FSKit Module provisioning profile for this Mac.</li>
+<li>Use the local updater to install the signed app at <code>/Applications/LambCrypt-FSKit.app</code>.
+The Homebrew-linked build is for development.</li>
+<li>In <em>System Settings &gt; General &gt; Login Items &amp; Extensions &gt; By Category &gt;
+File System Extensions</em>, enable <strong>LambCrypt FSKit</strong>.</li>
+<li>On an isolated test Mac, verify the running extension path and a disposable write, dismount,
+read-only remount and cleanup using the runbook. Keep the working installation until this passes.</li>
 </ol>
 
 <h2>Linux</h2>

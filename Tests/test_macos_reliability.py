@@ -1,0 +1,356 @@
+"""Exercise the real wx argument handling and persistence code without mounting anything."""
+import argparse
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+
+
+def section(file, start, end):
+    source = (SRC / file).read_text()
+    pos = source.index(start)
+    return source[pos:source.index(end, pos)]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build-dir", type=Path, required=True)
+    parser.add_argument("--wx-config", type=Path, required=True)
+    args = parser.parse_args()
+
+    def wx(*flags):
+        return shlex.split(subprocess.check_output(
+            [args.wx_config, "--unicode", "--static", *flags], text=True))
+
+    cli = "Main/CommandLineInterface.cpp"
+    program = r"""
+#include "Main/Xml.h"
+#include "Main/Application.h"
+#include "Main/FavoriteVolume.h"
+#include <sys/stat.h>
+#include "Platform/SystemLog.h"
+#include <unistd.h>
+#include "Core/VolumeCreator.h"
+#include "Main/MacOSXFormatterDevice.h"
+#include "Core/CoreException.h"
+#include "Volume/VolumeInfo.h"
+#include <wx/cmdline.h>
+#include <wx/filename.h>
+#include <cassert>
+#include <iostream>
+using namespace std;
+namespace VeraCrypt {
+FilePath Application::GetConfigFilePath(const wxString &, bool) { return FilePath("favorites.xml"); }
+
+void CheckPersistence() {
+    const FilePath path("favorites.xml");
+    const DirectoryPath custom(L"/Volumes/Café & b \"example\" \\");
+    auto favorite = make_shared<FavoriteVolume>(VolumePath("/a"), custom, 3, true, false);
+    auto attach = make_shared<FavoriteVolume>(VolumePath("/b"), DirectoryPath(), 4, false, false);
+    auto legacy = make_shared<FavoriteVolume>(VolumePath("/c"),
+        DirectoryPath("/private/tmp/lambcrypt-fskit.aB1234cd/volume"), 5, false, false);
+    FavoriteVolume::SaveList({favorite, attach, legacy});
+    {
+        XmlWriter interrupted(path);
+        interrupted.WriteNode(XmlNode(L"incomplete"));
+        assert(FavoriteVolume::LoadList().size() == 3);
+    }
+    auto list = FavoriteVolume::LoadList();
+    assert(list.size() == 3);
+    auto i = list.begin();
+    MountOptions customOptions, attachOptions, autoOptions;
+    (*i++)->ToMountOptions(customOptions);
+    assert(customOptions.MountPoint && *customOptions.MountPoint == custom);
+    assert(customOptions.Protection == VolumeProtection::ReadOnly && customOptions.SlotNumber == 3);
+    (*i++)->ToMountOptions(attachOptions);
+    assert(!attachOptions.MountPoint && attachOptions.NoFilesystem);
+    (*i)->ToMountOptions(autoOptions);
+    assert(!autoOptions.MountPoint && !autoOptions.NoFilesystem && autoOptions.SlotNumber == 5);
+    FavoriteVolume::SaveList(list);
+    assert(FavoriteVolume::LoadList().back()->Automatic);
+    assert(symlink("favorites.xml", "alias.xml") == 0);
+    try {
+        XmlWriter failed(FilePath("alias.xml"));
+        failed.WriteNode(XmlNode(L"wrong"));
+        failed.Close();
+        assert(false);
+    } catch (const SystemException &) {}
+    assert(FavoriteVolume::LoadList().size() == 3);
+    FavoriteVolume::SaveList({});
+    assert(!path.IsFile());
+    cout << "PASS: abandoned XML, failed save, custom and legacy paths, attach-only, automatic and deletion\n";
+}
+
+namespace FolderTest {
+static int answer = wxID_CANCEL, prompts = 0;
+static DirectoryPath selected;
+static struct { bool NonInteractive = false; } prefs;
+static struct { wxString operator[](const char *) const { return {}; } } LangString;
+static wxString StringFormatter(const wxString &, const wstring &) { return {}; }
+struct wxMessageDialog {
+    wxMessageDialog(void *, const wxString &, const wxString &, int) { ++prompts; }
+    void SetYesNoLabels(const wxString &, const wxString &) {}
+    int ShowModal() { return answer; }
+};
+struct GraphicUserInterface {
+    void *GetActiveWindow() const { return nullptr; }
+    const decltype(prefs) &GetPreferences() const { return prefs; }
+    DirectoryPath SelectDirectory(void *, const wxString &) const { return selected; }
+    bool ResolveFavoriteMountPoint(MountOptions &) const;
+};
+""" + section("Main/GraphicUserInterface.cpp", "bool GraphicUserInterface::ResolveFavoriteMountPoint", "#endif") + r"""
+void Check() {
+    GraphicUserInterface gui;
+    FavoriteVolume saved(VolumePath("/test"), DirectoryPath("missing"), 7, true, false);
+    MountOptions options;
+    saved.ToMountOptions(options);
+    prefs.NonInteractive = true;
+    assert(gui.ResolveFavoriteMountPoint(options) && prompts == 0);
+    prefs.NonInteractive = false;
+    assert(!gui.ResolveFavoriteMountPoint(options));
+    answer = wxID_YES;
+    assert(!gui.ResolveFavoriteMountPoint(options));
+    selected = DirectoryPath(".");
+    assert(gui.ResolveFavoriteMountPoint(options) && *options.MountPoint == selected);
+    assert(gui.ResolveFavoriteMountPoint(options) && prompts == 3);
+    saved.ToMountOptions(options);
+    answer = wxID_NO;
+    assert(gui.ResolveFavoriteMountPoint(options) && !options.MountPoint && !options.NoFilesystem);
+    assert(saved.MountPoint == DirectoryPath("missing") && options.SlotNumber == 7);
+    assert(options.Protection == VolumeProtection::ReadOnly);
+    cout << "PASS: missing favorite folder, cancel, locate and automatic without changing saved choice\n";
+}
+}
+""" + section("Core/Unix/CoreUnix.cpp", "template <typename Refresh>\n\tstatic bool ConfirmFSKitMount", "#endif") + r"""
+void CheckMountResult() {
+    auto v = make_shared<VolumeInfo>();
+    v->SlotNumber = 1;
+    v->SerialInstanceNumber = 23;
+    v->Path = VolumePath("/a");
+    auto next = v->Clone();
+    const DevicePath disk("/dev/disk42");
+    auto refresh = [&] { return next; };
+    assert(!ConfirmFSKitMount(v, disk, false, refresh));
+    next->Discovery = VolumeInfo::ImageAbsent;
+    assert(!ConfirmFSKitMount(v, disk, false, refresh));
+    next->Discovery = VolumeInfo::ImageAttached;
+    next->VirtualDevice = DevicePath("/dev/disk90s1");
+    next->DiskImageDevice = DevicePath("/dev/disk88");
+    assert(!ConfirmFSKitMount(v, disk, false, refresh));
+    next = v->Clone();
+    next->DiskImageDevice = disk;
+    ++next->SerialInstanceNumber;
+    assert(!ConfirmFSKitMount(v, disk, true, refresh));
+    --next->SerialInstanceNumber;
+    assert(!ConfirmFSKitMount(v, disk, false, refresh));
+    assert(ConfirmFSKitMount(v, disk, true, refresh));
+    next = v->Clone();
+    next->MountPoint = DirectoryPath("/here");
+    assert(ConfirmFSKitMount(v, disk, false, refresh));
+    assert(v->MountPoint == DirectoryPath("/here"));
+    assert(mkdir("custom", 0700) == 0 && symlink("custom", "link") == 0);
+    assert(SameMountDirectory(DirectoryPath("custom"), DirectoryPath("link")));
+    assert(!SameMountDirectory(DirectoryPath("custom"), DirectoryPath(".")));
+    cout << "PASS: pending, stale, mismatched, attach-only, late mount and directory identity\n";
+}
+
+namespace DeviceTest {
+struct Path {
+    bool device = true;
+    bool IsDevice() const { return device; }
+    operator wstring() const { return L"fixture"; }
+};
+struct Settings { Path *PathValue; VolumeProtection::Enum Protection; };
+static bool writable = false, readable = true;
+static int calls = 0;
+struct File {
+    enum Mode { OpenRead, OpenReadWrite };
+    void Open(const Path &, Mode mode) {
+        ++calls;
+        if (!readable || (mode == OpenReadWrite && !writable)) throw SystemException(SRC_POS, EACCES);
+    }
+};
+struct MountVolumeRequest {
+    Settings *Options;
+    bool RequiresElevation() const;
+};
+struct DismountVolumeRequest { bool RequiresElevation() const; };
+""" + section("Core/Unix/CoreServiceRequest.cpp", "bool MountVolumeRequest::RequiresElevation", "void MountVolumeRequest::SerializeData").replace("Options->Path", "Options->PathValue") + section("Core/Unix/CoreServiceRequest.cpp", "bool DismountVolumeRequest::RequiresElevation", "void DismountVolumeRequest::SerializeData") + r"""
+void Check() {
+    Path path;
+    Settings options{&path, VolumeProtection::ReadOnly};
+    MountVolumeRequest mount{&options};
+    assert(!mount.RequiresElevation());
+    options.Protection = VolumeProtection::None;
+    try { mount.RequiresElevation(); assert(false); } catch (const SystemException &e) { assert(e.GetErrorCode() == EACCES); }
+    writable = true;
+    assert(!mount.RequiresElevation());
+    readable = false;
+    assert(!DismountVolumeRequest().RequiresElevation());
+    path.device = false;
+    assert(!mount.RequiresElevation() && calls == 3);
+    cout << "PASS: device access modes, permission change, dismount and file routing\n";
+}
+}
+struct LinuxMount {
+    DirectoryPath MountPoint;
+    string Device, Type;
+""" + section("Core/Unix/MountedFilesystem.h", "bool IsLinuxAuxiliary", "#endif") + r"""
+};
+// Exercise the Linux branch over synthetic mount rows, with no /proc access.
+namespace LinuxDiscovery {
+using MountedFilesystem = LinuxMount;
+using MountedFilesystemList = list<shared_ptr<MountedFilesystem>>;
+struct CoreUnix {
+    MountedFilesystemList rows;
+    bool readable = true;
+    uid_t requester = getuid();
+    uid_t GetRealUserId() const { return requester; }
+    string GetFuseMountDirPrefix() const { return ".veracrypt_aux_mnt"; }
+    MountedFilesystemList GetMountedFilesystems(const DevicePath & = {}) const { return rows; }
+    shared_ptr<VolumeInfo> ReadAuxiliaryVolumeInfo(const DirectoryPath &p) const {
+        if (readable && p == rows.front()->MountPoint) return make_shared<VolumeInfo>();
+        throw runtime_error("unreadable control");
+    }
+    void UpdateMountedVolumeInfo(shared_ptr<VolumeInfo>) const {}
+    VolumeDiscoveryResult GetMountedVolumesWithStatus(const VolumePath & = {}) const;
+};
+#undef TC_MACOSX
+#define TC_LINUX
+""" + section("Core/Unix/CoreUnix.cpp", "VolumeDiscoveryResult CoreUnix::GetMountedVolumesWithStatus",
+              "\n#ifdef TC_MACOSX\n\tvoid CoreUnix::UpdateMountedVolumesInfo") + r"""
+#undef TC_LINUX
+#define TC_MACOSX
+void Check() {
+    CoreUnix core;
+    for (auto name : {".veracrypt_aux_mnt-a", ".veracrypt_aux_mnt-b", "other.veracrypt_aux_mnt-c"}) {
+        assert(mkdir(name, 0700) == 0);
+        core.rows.push_back(make_shared<LinuxMount>(LinuxMount{DirectoryPath(name), "veracrypt", "fuse.veracrypt"}));
+    }
+    auto partial = core.GetMountedVolumesWithStatus();
+    assert(partial.Volumes.size() == 1 && partial.UnresolvedMounts.size() == 1);
+    core.readable = false;
+    auto unavailable = core.GetMountedVolumesWithStatus();
+    assert(unavailable.Volumes.empty() && unavailable.UnresolvedMounts.size() == 2);
+    core.requester = getuid() + 1;
+    assert(core.GetMountedVolumesWithStatus().IsComplete());
+    core.requester = getuid();
+    core.readable = true;
+    core.rows.resize(1);
+    auto restored = core.GetMountedVolumesWithStatus();
+    assert(restored.IsComplete() && restored.Volumes.size() == 1);
+    cout << "PASS: Linux mixed, unreadable, unrelated, foreign and recovered mount discovery\n";
+}
+}
+struct FakeCore {
+    VolumeDiscoveryResult state;
+    VolumeDiscoveryResult GetMountedVolumesWithStatus() const { return state; }
+} inventory;
+#define CommandLineInterface TestCLI
+#undef throw_err
+#define Core (&inventory)
+#define throw_err(msg) throw runtime_error("rejected")
+class CommandLineInterface {
+public:
+    list<DirectoryPath> ArgUnresolvedMounts;
+    VolumeInfoList GetMountedVolumes(const wxString &);
+    VolumeInfoList Select(int argc, char **argv) {
+        wxCmdLineParser parser;
+        parser.SetCmdLine(argc, argv);
+        parser.AddSwitch("u", "unmount");
+        parser.AddParam("path", wxCMD_LINE_VAL_STRING, wxCMD_LINE_PARAM_OPTIONAL | wxCMD_LINE_PARAM_MULTIPLE);
+        if (parser.Parse(false)) throw runtime_error("parse error");
+        bool param1IsMountedVolumeSpec = true;
+        VolumeInfoList ArgVolumes;
+""" + section(cli, "if (param1IsMountedVolumeSpec)\n\t\t{\n\t\t\t// Only omission", "#ifdef TC_LINUX") + r"""
+        return ArgVolumes;
+    }
+};
+""" + section(cli, "VolumeInfoList CommandLineInterface::GetMountedVolumes", "shared_ptr<VolumePassword> ToUTF8") + r"""
+void CheckFormat() {
+    for (bool failed : {false, true}) for (bool pending : {false, true}) {
+        int calls = 0;
+        try {
+            RunMacFormatAndDismount(VolumePath("/test"), [&] {
+                assert(++calls == 1);
+                if (failed) throw runtime_error("formatter error");
+            }, [&] {
+                assert(++calls == 2);
+                if (pending) throw runtime_error("worker still running");
+            });
+            assert(!pending && !failed);
+        } catch (const DismountServiceCleanupFailed &e) {
+            assert(pending && e.GetSubject().find(L"/test") != wstring::npos);
+            assert(e.GetSubject().find(L"worker still running") != wstring::npos);
+            if (failed) assert(e.GetSubject().find(L"formatter error") != wstring::npos);
+        } catch (const runtime_error &) {
+            assert(failed && !pending);
+        }
+        assert(calls == 2);
+    }
+    cout << "PASS: formatter and teardown outcomes, exactly once and in order\n";
+}
+void CheckSelection() {
+    LinuxMount aux = {DirectoryPath("/tmp/.veracrypt_aux_mnt-123"), "veracrypt", "fuse.veracrypt"};
+    assert(aux.IsLinuxAuxiliaryMountCandidate(".veracrypt_aux_mnt"));
+    aux.Type = "ext4";
+    assert(!aux.IsLinuxAuxiliaryMountCandidate(".veracrypt_aux_mnt"));
+    aux.Type = "fuse.veracrypt";
+    aux.MountPoint = DirectoryPath("/tmp/unrelated.veracrypt_aux_mnt-123");
+    assert(!aux.IsLinuxAuxiliaryMountCandidate(".veracrypt_aux_mnt"));
+    for (auto path : {"/a","/b","/c"}) {
+        auto v = make_shared<VolumeInfo>();
+        v->Path = VolumePath(path);
+        inventory.state.Volumes.push_back(v);
+    }
+    auto c = inventory.state.Volumes.back();
+    c->MountPoint = DirectoryPath("/here");
+    CommandLineInterface cli;
+    char name[] = "test", unmount[] = "-u", empty[] = "", root[] = "/", folder[] = "/here/";
+    char *argv[] = {name, unmount, empty, nullptr};
+    assert(cli.Select(2, argv).size() == 3);
+    for (char *bad : {empty, root}) {
+        argv[2] = bad;
+        try { cli.Select(3, argv); assert(false); } catch (const runtime_error &) {}
+    }
+    argv[2] = folder;
+    assert(cli.Select(3, argv) == VolumeInfoList{c});
+    inventory.state.Volumes.front()->MountPoint = c->MountPoint;
+    try { cli.Select(3, argv); assert(false); } catch (const runtime_error &) {}
+    inventory.state.UnresolvedMounts.push_back(DirectoryPath("/missing"));
+    assert(cli.Select(2, argv).size() == 3 && cli.ArgUnresolvedMounts.size() == 1);
+    cout << "PASS: omitted, empty, root, trailing slash, ambiguous and partial selections\n";
+}
+}
+int main() {
+    VeraCrypt::CheckSelection();
+    VeraCrypt::CheckFormat();
+    VeraCrypt::CheckPersistence();
+    VeraCrypt::FolderTest::Check();
+    VeraCrypt::CheckMountResult();
+    VeraCrypt::DeviceTest::Check();
+    VeraCrypt::LinuxDiscovery::Check();
+}
+"""
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        unit = work / "test.cpp"
+        unit.write_text(program)
+        includes = ["-I" + str(SRC / p) for p in
+                    ("", "Main", "Common", "Crypto", "Crypto/Argon2/include", "PKCS11")]
+        subprocess.run([
+            "xcrun", "--sdk", "macosx", "clang++", "-std=c++11", "-mmacosx-version-min=26.0",
+            "-DTC_UNIX", "-DVC_MACOSX_FSKIT", "-DTC_BSD", "-DTC_MACOSX", "-DARGON2_NO_THREADS", *includes,
+            *wx("--cxxflags"), unit, SRC / "Main/Xml.cpp", SRC / "Main/FavoriteVolume.cpp",
+            *(args.build_dir.resolve() / p for p in ("Core/Core.a", "Volume/Volume.a", "Platform/Platform.a")),
+            *wx("--libs", "base"), "-Wl,-dead_strip", "-o", work / "checks",
+        ], check=True, timeout=60)
+        subprocess.run([work / "checks"], check=True, timeout=15, cwd=work)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -14,6 +15,9 @@
 #define TC_HEADER_Core_Windows_CoreServiceProxy
 
 #include "CoreService.h"
+#ifdef VC_MACOSX_FSKIT
+#include "Platform/Unix/OperationDeadline.h"
+#endif
 #include "Core/FavoritePasswordCache.h"
 #include "Volume/VolumePasswordCache.h"
 
@@ -48,7 +52,15 @@ namespace VeraCrypt
 
 		virtual shared_ptr <VolumeInfo> DismountVolume (shared_ptr <VolumeInfo> mountedVolume, bool ignoreOpenFiles = false, bool syncVolumeInfo = false)
 		{
-			shared_ptr <VolumeInfo> dismountedVolumeInfo = CoreService::RequestDismountVolume (mountedVolume, ignoreOpenFiles, syncVolumeInfo);
+			// Logout runs in the login session. Keep the deadline on this thread
+			// instead of waiting on an unbounded IPC response from the core.
+			shared_ptr <VolumeInfo> dismountedVolumeInfo;
+#ifdef VC_MACOSX_FSKIT
+			if (OperationDeadline::Active())
+				dismountedVolumeInfo = T::DismountVolume (mountedVolume, ignoreOpenFiles, syncVolumeInfo);
+			else
+#endif
+				dismountedVolumeInfo = CoreService::RequestDismountVolume (mountedVolume, ignoreOpenFiles, syncVolumeInfo);
 
 			VolumeEventArgs eventArgs (dismountedVolumeInfo);
 			T::VolumeDismountedEvent.Raise (eventArgs);

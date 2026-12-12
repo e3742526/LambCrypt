@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -14,9 +15,27 @@
 #include "Application.h"
 #include "FavoriteVolume.h"
 #include "Xml.h"
+#ifdef VC_MACOSX_FSKIT
+#include <cerrno>
+#include <sys/stat.h>
+#endif
 
 namespace VeraCrypt
 {
+#ifdef VC_MACOSX_FSKIT
+	static bool IsRetiredFatDirectory (const DirectoryPath &folder)
+	{
+		const string path = folder;
+		const string prefix = "/private/tmp/lambcrypt-fskit.";
+		struct stat entry;
+		return path.size() == prefix.size() + 8 + 7
+			&& path.compare (0, prefix.size(), prefix) == 0
+			&& path.compare (prefix.size() + 8, 7, "/volume") == 0
+			&& path.find_first_not_of ("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", prefix.size()) == prefix.size() + 8
+			&& lstat (path.c_str(), &entry) != 0 && errno == ENOENT;
+	}
+#endif
+
 	FavoriteVolumeList FavoriteVolume::LoadList ()
 	{
 		FavoriteVolumeList favorites;
@@ -44,6 +63,16 @@ namespace VeraCrypt
 
 				favorites.push_back (shared_ptr <FavoriteVolume> (
 					new FavoriteVolume ((wstring) node.InnerText, wstring (node.Attributes[L"mountpoint"]), slotNumber, readOnly, system)));
+				FavoriteVolume &favorite = *favorites.back();
+				favorite.Automatic = favorite.MountPoint.IsEmpty() && node.Attributes[L"mountmode"] == L"automatic";
+#ifdef VC_MACOSX_FSKIT
+				// Migrate only vanished session folders. A real custom directory wins.
+				if (IsRetiredFatDirectory (favorite.MountPoint))
+				{
+					favorite.MountPoint = DirectoryPath();
+					favorite.Automatic = true;
+				}
+#endif
 			}
 		}
 
@@ -67,6 +96,8 @@ namespace VeraCrypt
 			{
 				XmlNode node (L"volume", wstring (favorite.Path));
 				node.Attributes[L"mountpoint"] = wstring (favorite.MountPoint);
+				if (favorite.Automatic)
+					node.Attributes[L"mountmode"] = L"automatic";
 				node.Attributes[L"slotnumber"] = StringConverter::FromNumber (favorite.SlotNumber);
 				node.Attributes[L"readonly"] = StringConverter::FromNumber (favorite.ReadOnly ? 1 : 0);
 				node.Attributes[L"system"] = StringConverter::FromNumber (favorite.System ? 1 : 0);
@@ -85,7 +116,8 @@ namespace VeraCrypt
 		if (MountPoint.IsEmpty())
 		{
 			options.MountPoint.reset();
-			options.NoFilesystem = true;
+			if (!Automatic)
+				options.NoFilesystem = true;
 		}
 		else
 			options.MountPoint.reset (new DirectoryPath (MountPoint));

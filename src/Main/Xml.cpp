@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -113,17 +114,9 @@ namespace VeraCrypt
 				if (quoteStart == wxString::npos)
 					throw ParameterIncorrect (SRC_POS);
 					
-				// Search for the matching closing quote.
-				size_t quoteEnd = quoteStart + 1;
-				bool inEscape = false;
-				while (quoteEnd < nodeTagText.length()) {
-					if (nodeTagText[quoteEnd] == L'"' && !inEscape)
-						break;
-					inEscape = (nodeTagText[quoteEnd] == L'\\' && !inEscape);
-					quoteEnd++;
-				}
-					
-				if (quoteEnd >= nodeTagText.length())
+				// XML uses &quot; for embedded quotes. A trailing path backslash is literal.
+				size_t quoteEnd = nodeTagText.find (L'"', quoteStart + 1);
+				if (quoteEnd == wxString::npos)
 					throw ParameterIncorrect (SRC_POS);
 					
 				// Extract the attribute value and convert any escaped characters.
@@ -151,11 +144,10 @@ namespace VeraCrypt
 		return nodeList;
 	}	
 
-	XmlWriter::XmlWriter (const FilePath &fileName)
+	XmlWriter::XmlWriter (const FilePath &fileName) : Destination (fileName)
 	{
 		MemOutStream.reset (new wxMemoryOutputStream);
 		TextOutStream.reset (new wxTextOutputStream (*MemOutStream));
-		OutFile.Open (fileName, File::CreateWrite);
 
 		*TextOutStream << L"<?xml version=\"1.0\" encoding=\"utf-8\"?>" << endl << L"<VeraCrypt>" << endl;
 		CurrentIndentLevel = 0;
@@ -167,9 +159,15 @@ namespace VeraCrypt
 		{
 			*TextOutStream << L"</VeraCrypt>" << endl;
 
+			TextOutStream->Flush();
+			if (!MemOutStream->IsOk() || CurrentIndentLevel != 0)
+				throw ExternalException (SRC_POS, wstring (Destination));
+
 			wxStreamBuffer *buf = MemOutStream->GetOutputStreamBuffer();
-			OutFile.Write (ConstBufferPtr (reinterpret_cast <uint8 *> (buf->GetBufferStart()), buf->GetBufferSize()));
-			OutFile.Close();
+			const auto size = MemOutStream->GetSize();
+			if (!buf || !buf->GetBufferStart() || size == 0 || size > buf->GetBufferSize())
+				throw ExternalException (SRC_POS, wstring (Destination));
+			File::WriteDurably (Destination, ConstBufferPtr (reinterpret_cast <uint8 *> (buf->GetBufferStart()), size), true);
 
 			TextOutStream.reset();
 			MemOutStream.reset();
@@ -232,12 +230,7 @@ namespace VeraCrypt
 		CurrentIndentLevel--;
 	}
 
-	XmlWriter::~XmlWriter ()
-	{
-		try
-		{
-			Close();
-		}
-		catch (...) { }
-	}
+	// Every caller commits with Close(). Unwinding must never publish a partial
+	// document or retry an unsuccessful write.
+	XmlWriter::~XmlWriter () = default;
 }

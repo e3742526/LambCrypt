@@ -55,6 +55,17 @@ class FSKitPreflightTests(unittest.TestCase):
                 else:
                     create.assert_not_called()
 
+    def test_extension_launch_is_independent_of_registration(self):
+        app = Path("/Applications/LambCrypt-FSKit.app")
+        expected = (app / "Contents/Extensions/LambCryptFSKit.appex/Contents/MacOS/LambCryptFSKit").resolve()
+        obsolete = Path("/old/LambCryptFSKit")
+        for actual in (set(), {obsolete}, {obsolete, expected}):
+            with patch.object(lifecycle, "running_extension_paths", return_value=actual):
+                with self.assertRaisesRegex(RuntimeError, "Expected the running extension"):
+                    lifecycle.confirm_extension_launch(app)
+        with patch.object(lifecycle, "running_extension_paths", return_value={expected}):
+            self.assertEqual(lifecycle.confirm_extension_launch(app), expected)
+
     def test_retained_images_without_mount_rows(self):
         for path in (
             "/private/tmp/lambcrypt-fskit.12345678/.veracrypt_aux_mnt/volume.dmg",

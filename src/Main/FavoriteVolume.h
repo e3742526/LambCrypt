@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -43,6 +44,9 @@ namespace VeraCrypt
 		static void SaveList (const FavoriteVolumeList &favorites);
 		void ToMountOptions (MountOptions &options) const;
 
+		// A blank legacy mount point means attach only. Automatic is an
+		// independent choice, so the next mount can allocate a fresh folder.
+		bool Automatic = false;
 		DirectoryPath MountPoint;
 		VolumePath Path;
 		bool ReadOnly;

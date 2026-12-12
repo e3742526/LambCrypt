@@ -135,7 +135,7 @@ def main():
         attachment_attempt = unix_source[attachment_attempt_start:
                                          unix_source.index("\n\t\t\t}", attachment_attempt_start)]
         observation_start = unix_source.index("\t\t\t// The attach result and the fresh inventory")
-        observation = unix_source[observation_start:unix_source.index("\n#endif", observation_start)]
+        observation = unix_source[observation_start:unix_source.index("\n\t\t\tif (!ready)", observation_start)]
         mount_end = unix_source.index("\n\t}\n\n\tDevicePath CoreUnix::MountAuxVolumeImage")
         rollback_start = unix_source.rindex("\n\t\t\treturn mountedVolume;\n\t\t}", 0, mount_end)
         rollback = unix_source[rollback_start:mount_end].split("\n\t\t}", 1)[1]
@@ -184,6 +184,8 @@ def main():
         mount_identity = volume_info[identity_start:volume_info.index("\n\t\t}", identity_start) + len("\n\t\t}")]
         prelude = r'''
 #include "Platform/Finally.h"
+#include "Platform/Unix/OperationDeadline.h"
+using VeraCrypt::OperationDeadline;
 #include "Main/VolumeSnapshot.h"
 #include "Core/Unix/MacOSX/FatBootSector.h"
 #include <CoreFoundation/CoreFoundation.h>
@@ -1103,17 +1105,20 @@ static void CheckAppleFilesystems(CoreMacOSX &core, const string &image, const s
     };
     for (const string name : {"exfat", "apfs", "apfs-raw"}) {
         for (bool readOnly : {false, true}) {
-            for (const DirectoryPath point : {DirectoryPath(root + "/custom-mount"), DirectoryPath("/Volumes/Untitled42")}) {
+            for (int choice : {0, 1, 2}) {
+                const bool automatic = choice == 1;
+                const DirectoryPath point = choice == 0 ? DirectoryPath(root + "/custom-mount") :
+                    DirectoryPath(choice == 1 ? "/Volumes/Untitled42" : "/Volumes/Untitled-archive");
                 AttachCommands.clear();
                 Commands.clear();
                 options.Protection = readOnly ? VolumeProtection::ReadOnly : VolumeProtection::None;
                 options.MountPoint = make_shared<DirectoryPath>(point);
                 AttachReply = Read(root + "/attach-" + name);
                 Inventory = Read(root + "/" + name);
-                Require(core.MountAuxVolumeImage(volume->AuxMountPoint, options)
+                Require(core.MountAuxVolumeImage(volume->AuxMountPoint, options, nullptr, automatic)
                         == (name == "exfat" ? "/dev/disk68" : "/dev/disk84"), "auto attach returned the wrong media");
                 Require(AttachCommands.size() == 1 && hasOption("-mount") && !hasOption("-nomount")
-                        && hasOption("-readonly") == readOnly && hasOption("-mountpoint") == (point == root + "/custom-mount")
+                        && hasOption("-readonly") == readOnly && hasOption("-mountpoint") == !automatic && (automatic || hasOption(point))
                         && Commands == vector<pair<string, int>>{{"/usr/bin/hdiutil", 30000}},
                         "exFAT or APFS did not use the requested Disk Images auto-selection mode");
             }
@@ -1747,10 +1752,11 @@ struct MenuGui {
     DirectoryPath Opened;
     VolumeInfoList InactiveVolumes;
     unsigned Warnings = 0;
+    string LastWarning;
     bool Waiting = false;
     bool GetWaitDialog() const { return Waiting; }
     void OpenExplorerWindow(const DirectoryPath &path) { Opened = path; }
-    void ShowWarning(const char *) { ++Warnings; }
+    void ShowWarning(const char *key) { ++Warnings; LastWarning = key; }
     void ShowError(const exception &) { throw; }
     void AutoDismountVolumes(const VolumeInfoList &volumes, bool force) {
         if (force) throw runtime_error("idle timer forced dismount");
@@ -1948,6 +1954,15 @@ static void CheckOpenSelectedVolume() {
     frame.OpenSelectedVolume();
     if (!gui.Opened.IsEmpty() || gui.Warnings != 3)
         throw runtime_error("main window tried to open a volume while an operation was pending");
+    gui.Waiting = false;
+    current->MountPoint.clear();
+    frame.OpenSelectedVolume();
+    if (!gui.Opened.IsEmpty() || gui.Warnings != 4 || gui.LastWarning != "VOLUME_ATTACHED_NO_FOLDER")
+        throw runtime_error("a volume without a folder silently ignored Open");
+    current->Discovery = VolumeInfo::ImageAbsent;
+    frame.OpenSelectedVolume();
+    if (!gui.Opened.IsEmpty() || gui.LastWarning != "VOLUME_IMAGE_ABSENT")
+        throw runtime_error("Open did not explain a detached image");
 }
 }
 '''

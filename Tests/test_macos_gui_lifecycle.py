@@ -9,6 +9,7 @@ The default tests FUSE-T. Select --fskit-external-eject for signed FSKit and HFS
 Select --fskit-kernel-fat on an isolated Tahoe host for the signed FSKit CLI trial.
 """
 import argparse
+import ctypes
 import errno
 import fcntl
 import hashlib
@@ -24,6 +25,35 @@ import sys
 import tempfile
 import time
 from xml.parsers.expat import ExpatError
+
+
+def running_extension_paths():
+    """Resolve the active process through the kernel, separately from registration."""
+    processes = subprocess.check_output(["/bin/ps", "-axww", "-o", "uid=,pid=,comm="],
+                                        text=True, timeout=5)
+    proc_pidpath = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidpath
+    proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    proc_pidpath.restype = ctypes.c_int
+    paths = set()
+    for row in processes.splitlines():
+        fields = row.split(maxsplit=2)
+        if len(fields) != 3 or fields[0] != str(os.getuid()) or Path(fields[2]).name != "LambCryptFSKit":
+            continue
+        buffer = ctypes.create_string_buffer(4096)
+        if proc_pidpath(int(fields[1]), buffer, len(buffer)) <= 0:
+            raise RuntimeError("Could not confirm the running FSKit extension path. Check the reactivation runbook.")
+        paths.add(Path(os.fsdecode(buffer.value)).resolve())
+    return paths
+
+
+def confirm_extension_launch(app):
+    expected = (app / "Contents/Extensions/LambCryptFSKit.appex/Contents/MacOS/LambCryptFSKit").resolve()
+    paths = running_extension_paths()
+    if paths != {expected}:
+        raise RuntimeError(f"Expected the running extension at {expected}. Observed {sorted(paths)}. "
+                           "Check the launchd job in the reactivation runbook.")
+    print("Running FSKit extension verified at", expected, flush=True)
+    return expected
 
 
 def is_fskit(binary):
@@ -240,6 +270,11 @@ def main():
                     ["/sbin/mount_msdos", "-o", options, device, mountpoint], timeout=15)
                 assert confirm_kernel_fat(aux, read_only) == device
             elif args.fskit_routed_fat:
+                if installed:
+                    # Observe both active mounts. A matching registration alone can
+                    # coexist with a stale launchd job pointing at another app.
+                    launched = confirm_extension_launch(app)
+                    (root / f"{label}-extension.txt").write_text(str(launched) + "\n")
                 if default_directory:
                     mountpoint = aux.parent / "volume"
                 device = confirm_kernel_fat(aux, read_only)

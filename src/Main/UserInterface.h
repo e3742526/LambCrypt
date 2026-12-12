@@ -68,6 +68,9 @@ namespace VeraCrypt
 		virtual shared_ptr <VolumeInfo> DismountVolumeThread (shared_ptr <VolumeInfo> volume, bool ignoreOpenFiles, bool interactive = true) const { return Core->DismountVolume (volume, ignoreOpenFiles); }
 		virtual VolumeInfoList MountAllDeviceHostedVolumes (MountOptions &options) const;
 		virtual VolumeInfoList MountAllFavoriteVolumes (MountOptions &options);
+#ifdef VC_MACOSX_FSKIT
+		virtual bool ResolveFavoriteMountPoint (MountOptions &) const { return true; }
+#endif
 		virtual void OpenExplorerWindow (const DirectoryPath &path);
 		virtual void RestoreVolumeHeaders (shared_ptr <VolumePath> volumePath) const = 0;
 		virtual void SetPreferences (const UserPreferences &preferences);

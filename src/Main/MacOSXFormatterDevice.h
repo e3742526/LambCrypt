@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  VeraCrypt source code
  Copyright (c) 2026 AM Crypto
@@ -14,6 +15,9 @@
 
 #ifdef TC_MACOSX
 #include <unistd.h>
+#include <atomic>
+#include <exception>
+#include <chrono>
 #include "Core/Unix/CoreService.h"
 #include "Platform/Unix/Process.h"
 
@@ -187,6 +191,91 @@ namespace VeraCrypt
 		}
 
 		Process::Execute (IsMacOSXAPFSFormatter (fsFormatter) ? CoreService::GetMacOSXAPFSFormatterPath() : fsFormatter, args);
+	}
+
+	enum class MacFormatStep { Mounting, Preparing, Formatting, Dismounting, Finished };
+
+	// Never detach underneath a running formatter. The caller waits for actual
+	// completion, including the elevated APFS response, before checking teardown.
+	template <typename Format, typename Dismount>
+	void RunMacFormatAndDismount (const VolumePath &path, Format format, Dismount dismount)
+	{
+		std::exception_ptr failure;
+		try { format(); }
+		catch (...) { failure = std::current_exception(); }
+
+		try { dismount(); }
+		catch (...)
+		{
+			wstring details = wstring (path) + L"\n";
+			if (failure)
+			{
+				try { std::rethrow_exception (failure); }
+				catch (const exception &e) { details += StringConverter::ToExceptionString (e) + L"\n"; }
+				catch (...) { details += L"Formatting failed.\n"; }
+			}
+			else
+				details += L"Formatting finished.\n";
+			details += L"Cleanup could not be confirmed. Keep the drive connected and check the volume list before retrying.\n";
+			try { throw; }
+			catch (const exception &e) { details += StringConverter::ToExceptionString (e); }
+			catch (...) { details += L"Unknown dismount error."; }
+			throw DismountServiceCleanupFailed (SRC_POS, details);
+		}
+		if (failure)
+			std::rethrow_exception (failure);
+	}
+
+	inline void FormatMacOSXVolume (MountOptions &options, const string &formatter, uint64 size, std::atomic<MacFormatStep> &step)
+	{
+		const auto volume = Core->MountVolume (options);
+		RunMacFormatAndDismount (volume->Path, [&] {
+			step = MacFormatStep::Preparing;
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+			// Device publication may lag attach. Never substitute a replacement
+			// volume, a different BSD disk, or a device with a mounted filesystem.
+			auto verify = [&] () -> bool {
+				const auto current = Core->GetMountedVolume (volume->Path);
+				if (!current || !current->IsSameMountInstance (*volume) || !current->MountPoint.IsEmpty())
+					throw MountServiceUnavailable (SRC_POS, wstring (volume->Path));
+				if (current->Discovery != VolumeInfo::ImageAttached || current->VirtualDevice.IsEmpty())
+					return false;
+				if (!volume->VirtualDevice.IsEmpty() && current->VirtualDevice != volume->VirtualDevice)
+					throw MountServiceUnavailable (SRC_POS, wstring (volume->Path));
+				volume->VirtualDevice = current->VirtualDevice;
+				return volume->VirtualDevice.IsBlockDevice();
+			};
+			while (!verify())
+			{
+				if (std::chrono::steady_clock::now() >= deadline)
+					throw TimeOut (SRC_POS, wstring (volume->Path));
+				Thread::Sleep (100);
+			}
+
+			const DevicePath raw (GetMacOSXRawDevicePath (volume->VirtualDevice));
+			MacOSXFormatterDeviceOwnerRestoreList owners;
+			finally_do_arg (MacOSXFormatterDeviceOwnerRestoreList *, &owners, { RestoreMacOSXFormatterDeviceOwners (*finally_arg); });
+			const bool elevated = UseElevatedMacOSXAPFSFormatter (formatter);
+			if (!elevated)
+				PrepareMacOSXFormatterDevice (raw, owners);
+
+			list <string> args;
+			if (GetMacOSXFormatterName (formatter) == "newfs_hfs" && size >= 10 * BYTES_PER_MB)
+				args.push_back ("-J");
+			if (IsMacOSXExFATFormatter (formatter))
+				AddMacOSXExFATFormatterArgs (args);
+			if (IsMacOSXAPFSFormatter (formatter) && !elevated)
+				AddMacOSXAPFSFormatterUserArgs (args);
+			args.push_back (string (raw));
+			if (!verify())
+				throw MountServiceUnavailable (SRC_POS, wstring (volume->Path));
+			step = MacFormatStep::Formatting;
+			ExecuteMacOSXFilesystemFormatter (formatter, args);
+		}, [&] {
+			step = MacFormatStep::Dismounting;
+			Core->DismountVolume (volume, true);
+		});
+		step = MacFormatStep::Finished;
 	}
 }
 #endif // TC_MACOSX

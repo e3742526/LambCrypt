@@ -39,7 +39,15 @@ is `io.github.e3742526.LambCrypt.fskit` and its embedded extension appends
    previous bundle before atomically swapping the application. It reports
    Launch Services, PlugInKit and effective FSClient status.
 
-   Add `--smoke` to run a disposable FAT12 lifecycle. Add `--build-only` to
+   Registration alone leaves verification incomplete. The updater checks
+   readable launchd job records for a conflicting executable before replacing
+   the app. An absent job record cannot establish that the extension launches.
+   It builds the selected Git commit, so working tree edits are excluded.
+
+   On an isolated test Mac, add `--smoke` to run a disposable FAT12 lifecycle.
+   The trial checks the live executable path on both mounts. It also verifies
+   the written payload on a read-only remount and checks final cleanup.
+   Add `--build-only` to
    sign and verify in the private cache. For the first run after older
    experiments, use `--build-version` above every previous FSKit candidate.
    Subsequent runs use the saved counter and installed build number.
@@ -104,8 +112,10 @@ registered.
    target that exact old bundle in Launch Services or PlugInKit. Avoid
    global reset commands and leave the canonical path in place.
 4. Run the [disposable FAT12 smoke](Tests/README-macos-lifecycle.md#ordinary-fskit-fat-routing).
-   Check the extension log promptly after mounting to confirm the actual
-   executable path. On Tahoe this records the launch for each mount.
+   For the canonical app the routed test queries the running process path
+   while each mount is active and prints it. Missing, conflicting or unreadable
+   launch evidence leaves verification incomplete. Use the extension log for
+   additional diagnostics.
 
    ```sh
    log show --last 10m --style compact --predicate \
@@ -141,9 +151,14 @@ registered.
 
 Close open files and try ordinary dismount through LambCrypt. If the worker
 still serves an attached image, keep it running. Inspect the mount table,
-`hdiutil info -plist`, and the worker's private App Group directory. A
-pending marker or unavailable inventory requires investigation even when the
-volume has disappeared from Finder.
+`hdiutil info -plist`, and the worker's private App Group directory. The
+socket is in `<App Group>/lambcrypt-fskit.<session>/io`. Look for the matching
+marker at `/private/tmp/lambcrypt-fskit.<session>/attachment-pending`, beside
+the auxiliary directory. The updater checks this location even if the App
+Group directory has gone away. It also accepts the earlier App Group marker
+as a reason to stop. A pending marker or unavailable inventory requires
+investigation even when the volume has disappeared from Finder. Leave markers
+in place until the corresponding worker and disk attachment are accounted for.
 
 If the worker was killed and an image remains, stop using the mount and keep
 the encrypted backing file closed in LambCrypt. Match the image path, whole

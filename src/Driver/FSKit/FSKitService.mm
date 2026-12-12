@@ -15,6 +15,7 @@
 #include "Platform/Finally.h"
 #include "Platform/SystemLog.h"
 #include "Platform/Unix/Process.h"
+#include "Platform/Unix/OperationDeadline.h"
 #include <cerrno>
 #include <chrono>
 #include <fcntl.h>
@@ -819,11 +820,11 @@ namespace VeraCrypt
 		{
 			const string endpoint = WorkerDirectory (ApplicationGroupDirectory (), mountPoint) + "/io";
 			struct stat state;
-			for (unsigned int attempt = 0; attempt < 100; ++attempt)
+			for (unsigned int attempt = 0; attempt < 100 && !OperationDeadline::Expired(); ++attempt)
 			{
 				if (lstat (endpoint.c_str(), &state) != 0 && errno == ENOENT)
 					return;
-				Thread::Sleep (100);
+				Thread::Sleep (OperationDeadline::LimitSleep (100));
 			}
 			throw DismountServiceCleanupFailed (SRC_POS, wstring (mountPoint));
 		}

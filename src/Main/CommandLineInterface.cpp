@@ -353,6 +353,14 @@ namespace VeraCrypt
 
 		if (parser.Found (L"filesystem", &str))
 		{
+#ifdef VC_MACOSX_FSKIT
+			if (ArgCommand != CommandId::CreateVolume && !str.IsSameAs (L"none", false)
+				&& !str.IsSameAs (L"auto", false))
+				throw_err (_("macOS detects the filesystem automatically. Omit --filesystem or use --filesystem=none to attach only."));
+			if (ArgCommand != CommandId::CreateVolume && str.IsSameAs (L"auto", false))
+				ArgMountOptions.FilesystemType.clear();
+			else
+#endif
 			if (str.IsSameAs (L"none", false))
 			{
 				ArgMountOptions.NoFilesystem = true;
@@ -646,6 +654,8 @@ namespace VeraCrypt
 
 			if (param1IsMountedVolumeSpec)
 			{
+				if (parser.GetParamCount() != 0)
+					throw_err (_("Specify a slot or a volume path, not both."));
 				shared_ptr <VolumeInfo> volume = Core->GetMountedVolume (number);
 				if (!volume)
 					throw_err (_("No such volume is mounted."));
@@ -781,7 +791,12 @@ namespace VeraCrypt
 		}
 
 		if (param1IsMountedVolumeSpec)
-			ArgVolumes = GetMountedVolumes (parser.GetParamCount() > 0 ? parser.GetParam (0) : wxString());
+		{
+			// Only omission means all volumes. An empty shell expansion is still an argument.
+			if (parser.GetParamCount() > 1 || (parser.GetParamCount() && parser.GetParam (0).IsEmpty()))
+				throw_err (_("Specify a single nonempty volume path or omit it to select all volumes."));
+			ArgVolumes = GetMountedVolumes (parser.GetParamCount() ? parser.GetParam (0) : wxString());
+		}
 
 #ifdef TC_LINUX
 		if (ArgEmergencyUnmount && ArgCommand != CommandId::DismountVolumes)
@@ -858,36 +873,27 @@ namespace VeraCrypt
 		VolumeInfoList &volumes = discovery.Volumes;
 		VolumeInfoList filteredVolumes;
 
-		wxFileName pathFilter;
-		if (!mountedVolumeSpec.empty())
-		{
-			pathFilter = mountedVolumeSpec;
-			pathFilter.Normalize (wxPATH_NORM_ABSOLUTE | wxPATH_NORM_DOTS);
-		}
-		else
+		if (mountedVolumeSpec.IsEmpty())
 		{
 			ArgUnresolvedMounts = discovery.UnresolvedMounts;
 			return volumes;
 		}
 
+		wxFileName pathFilter (mountedVolumeSpec);
+		if (!pathFilter.Normalize (wxPATH_NORM_ABSOLUTE | wxPATH_NORM_DOTS))
+			throw_err (_("Invalid volume path."));
+		const wxString target = pathFilter.GetFullPath();
 		foreach (shared_ptr <VolumeInfo> volume, volumes)
 		{
-			if (mountedVolumeSpec.empty())
-			{
+			const wxString mountPoint (wstring (volume->MountPoint));
+			if (wxString (wstring (volume->Path)) == target
+				|| (!mountPoint.empty() && (mountPoint == target || mountPoint + wxFileName::GetPathSeparator() == target)))
 				filteredVolumes.push_back (volume);
-			}
-			else if (wxString (wstring(volume->Path)) == pathFilter.GetFullPath())
-			{
-				filteredVolumes.push_back (volume);
-			}
-			else if (wxString (wstring(volume->MountPoint)) == pathFilter.GetFullPath()
-				|| (wxString (wstring(volume->MountPoint)) + wxFileName::GetPathSeparator()) == pathFilter.GetFullPath())
-			{
-				filteredVolumes.push_back (volume);
-			}
 		}
 
-		if (!mountedVolumeSpec.IsEmpty() && filteredVolumes.size() < 1)
+		if (filteredVolumes.size() > 1)
+			throw_err (_("Multiple volumes match. Specify a single slot."));
+		if (filteredVolumes.empty())
 		{
 			if (!discovery.IsComplete()) throw VolumeDiscoveryFailed (SRC_POS, wstring (discovery.UnresolvedMounts.front()));
 			throw_err (_("No such volume is mounted."));

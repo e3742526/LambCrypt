@@ -73,6 +73,9 @@ namespace VeraCrypt
         virtual void ListEMVTokenKeyfiles () const;
 		virtual VolumeInfoList MountAllDeviceHostedVolumes (MountOptions &options) const;
 		virtual shared_ptr <VolumeInfo> MountVolume (MountOptions &options, bool tryCachedPasswords = true) const;
+#ifdef VC_MACOSX_FSKIT
+		virtual bool ResolveFavoriteMountPoint (MountOptions &options) const;
+#endif
 		virtual void MoveListCtrlItem (wxListCtrl *listCtrl, long itemIndex, long newItemIndex) const;
 		virtual void OnAutoDismountAllEvent ();
 		virtual bool OnInit ();
@@ -110,7 +113,7 @@ namespace VeraCrypt
 #endif
 		VolumeInfoList GetMountedVolumesForUI () const;
 		WaitDialog* GetWaitDialog () { return mWaitDialog; }
-		void ExecuteWaitThreadRoutine (wxWindow *parent, WaitThreadRoutine *pRoutine) const;
+		void ExecuteWaitThreadRoutine (wxWindow *parent, WaitThreadRoutine *pRoutine, std::function<wxString()> progress = {}) const;
 
 #ifdef TC_MACOSX
 		virtual void MacOpenFiles (const wxArrayString &fileNames);

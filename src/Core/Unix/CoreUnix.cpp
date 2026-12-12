@@ -410,7 +410,13 @@ namespace VeraCrypt
 		if (syncVolumeInfo || mountedVolume->Protection == VolumeProtection::HiddenVolumeReadOnly)
 		{
 			sync();
+#ifdef TC_LINUX
+			// An unrelated unreadable service must not strand this verified mount
+			// after its filesystem has already been removed.
+			VolumeInfoList ml = GetMountedVolumesWithStatus (mountedVolume->Path).Volumes;
+#else
 			VolumeInfoList ml = GetMountedVolumes (mountedVolume->Path);
+#endif
 
 			if (ml.size() > 0)
 				mountedVolume = ml.front();
@@ -789,7 +795,19 @@ namespace VeraCrypt
 					SystemLog::WriteError (logMessage.str());
 				}
 #endif
-#ifdef TC_MACOSX
+#ifdef TC_LINUX
+				// Keep reading older backends as before. Only a recognizable failed
+				// FUSE mount can make the inventory partial. The root attributes
+				// identify the requesting user even when the service ran as root.
+				if (!mf.IsLinuxAuxiliaryMountCandidate (GetFuseMountDirPrefix()))
+					continue;
+				struct stat root;
+				const uid_t requester = GetRealUserId();
+				if (lstat (string (mf.MountPoint).c_str(), &root) == 0
+					&& root.st_uid != requester && requester != 0)
+					continue;
+#endif
+#if defined(TC_MACOSX) || defined(TC_LINUX)
 				result.UnresolvedMounts.push_back (mf.MountPoint);
 #endif
 				continue;
@@ -1443,6 +1461,38 @@ namespace VeraCrypt
 	}
 #endif
 
+#ifdef VC_MACOSX_FSKIT
+	// Discovery can lag a successful attach. Re-read only this instance and
+	// require the original whole disk, even for a synthesized APFS volume.
+	template <typename Refresh>
+	static bool ConfirmFSKitMount (shared_ptr <VolumeInfo> &volume, const DevicePath &disk, bool attachOnly, Refresh refresh)
+	{
+		auto ready = [&] {
+			return volume->Discovery == VolumeInfo::ImageAttached && !disk.IsEmpty()
+				&& volume->DiskImageDevice == disk && !volume->VirtualDevice.IsEmpty()
+				&& (attachOnly || !volume->MountPoint.IsEmpty());
+		};
+		if (ready()) return true;
+		try
+		{
+			const auto current = refresh();
+			if (!current || !current->IsSameMountInstance (*volume)) return false;
+			volume = current;
+			return ready();
+		}
+		catch (const exception &e) { SystemLog::WriteException (e); }
+		return false;
+	}
+
+	static bool SameMountDirectory (const DirectoryPath &requested, const DirectoryPath &actual)
+	{
+		struct stat expected, observed;
+		return stat (string (requested).c_str(), &expected) == 0 && S_ISDIR (expected.st_mode)
+			&& stat (string (actual).c_str(), &observed) == 0
+			&& expected.st_dev == observed.st_dev && expected.st_ino == observed.st_ino;
+	}
+#endif
+
 	shared_ptr <VolumeInfo> CoreUnix::MountVolume (MountOptions &options)
 	{
 		const bool useDefaultMountPoint = !options.MountPoint || options.MountPoint->IsEmpty();
@@ -1627,6 +1677,7 @@ namespace VeraCrypt
 		DevicePath mountedVirtualDevice;
 #ifdef VC_MACOSX_FSKIT
 		bool needsMediaObservation = false;
+		bool pendingConfirmation = false;
 		// Preserve the handoff if startup leaves an attachment behind.
 		finally_do_arg2 (bool &, needsMediaObservation, int, activationChannel, {
 			if (finally_arg) FSKit::ObserveLateAttachedMedia (finally_arg2);
@@ -1764,6 +1815,14 @@ namespace VeraCrypt
 				throw ParameterIncorrect (SRC_POS);
 
 #ifdef VC_MACOSX_FSKIT
+			const bool ready = ConfirmFSKitMount (mountedVolume, mountedVirtualDevice, options.NoFilesystem, [&] {
+				Thread::Sleep (150);
+				return GetMountedVolume (*options.Path);
+			});
+			if (ready && !options.NoFilesystem && !useDefaultMountPoint
+				&& !SameMountDirectory (*options.MountPoint, mountedVolume->MountPoint))
+				throw ExternalException (SRC_POS, L"macOS mounted the image outside the requested folder. " + wstring (*options.MountPoint));
+
 			// The attach result and the fresh inventory must identify the same disk.
 			// If either is inconclusive, let the worker retry by exact image path.
 			if (mountedVolume->Discovery == VolumeInfo::ImageAttached && mountedVolume->DiskImageDevice == mountedVirtualDevice)
@@ -1771,6 +1830,14 @@ namespace VeraCrypt
 			else
 				FSKit::ObserveLateAttachedMedia (activationChannel);
 			needsMediaObservation = false;
+			if (!ready)
+			{
+				pendingConfirmation = true;
+				throw VolumeDiscoveryFailed (SRC_POS, wstring (*options.Path)
+					+ (mountedVolume->Discovery == VolumeInfo::ImageAbsent
+						? L"\nThe image is absent. Check the volume list and unmount any remaining entry."
+						: L"\nWaiting for macOS to confirm the mount. Refresh the volume list before retrying."));
+			}
 #endif
 
 #ifdef TC_LINUX
@@ -1794,6 +1861,11 @@ namespace VeraCrypt
 		catch (...)
 		{
 #if defined(VC_MACOSX_FUSET) || defined(VC_MACOSX_FSKIT)
+#ifdef VC_MACOSX_FSKIT
+			// Observation was handed to the worker. A second attach or rollback
+			// while publication is pending could act on different media.
+			if (pendingConfirmation) throw;
+#endif
 			// Enumeration may itself have failed. Cleanup belongs to the instance
 			// we just started, not a later volume discovered by path or slot.
 			try { throw; }

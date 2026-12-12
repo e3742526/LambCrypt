@@ -28,6 +28,7 @@
 #include <sys/types.h>
 #include <sys/utsname.h>
 #include "Platform/Unix/Process.h"
+#include "Platform/Unix/OperationDeadline.h"
 #endif
 
 #include "Common/SecurityToken.h"
@@ -264,7 +265,7 @@ namespace VeraCrypt
 		catch (exception &e) { SystemLog::WriteException (e); }
 		catch (...) { }
 #else
-		size_t mountedVolumeCount = Core->GetMountedVolumes().size();
+		size_t mountedVolumeCount = Core->GetMountedVolumesWithStatus().Volumes.size();
 #endif
 		try
 		{
@@ -274,7 +275,7 @@ namespace VeraCrypt
 		catch (exception &e) { SystemLog::WriteException (e); }
 		catch (...) { SystemLog::WriteException (UnknownException (SRC_POS)); }
 #ifndef TC_MACOSX
-		if (Core->GetMountedVolumes().size() < mountedVolumeCount)
+		if (Core->GetMountedVolumesWithStatus().Volumes.size() < mountedVolumeCount)
 			OnVolumesAutoDismounted();
 #endif
 	}
@@ -950,6 +951,36 @@ namespace VeraCrypt
 		}
 	}
 
+#ifdef VC_MACOSX_FSKIT
+	bool GraphicUserInterface::ResolveFavoriteMountPoint (MountOptions &options) const
+	{
+		if (GetPreferences().NonInteractive || options.NoFilesystem || !options.MountPoint
+			|| options.MountPoint->IsEmpty() || options.MountPoint->IsDirectory())
+			return true;
+
+		wxMessageDialog choice (GetActiveWindow(),
+			StringFormatter (LangString["FSKIT_FAVORITE_FOLDER_MISSING"], wstring (*options.MountPoint)),
+			LangString["MOUNT_POINT"], wxYES_NO | wxCANCEL | wxICON_WARNING);
+		choice.SetYesNoLabels (_("Choose Folder…"), _("Automatic"));
+		switch (choice.ShowModal())
+		{
+		case wxID_YES:
+		{
+			const DirectoryPath folder = SelectDirectory (GetActiveWindow(), LangString["MOUNT_POINT"]);
+			if (folder.IsEmpty())
+				return false;
+			options.MountPoint = make_shared <DirectoryPath> (folder);
+			return true;
+		}
+		case wxID_NO:
+			options.MountPoint.reset();
+			return true;
+		default:
+			return false;
+		}
+	}
+#endif
+
 	shared_ptr <VolumeInfo> GraphicUserInterface::MountVolume (MountOptions &options, bool tryCachedPasswords) const
 	{
 		return MountVolumeInternal (options, tryCachedPasswords, false);
@@ -1194,7 +1225,7 @@ namespace VeraCrypt
 
 	void GraphicUserInterface::OnAutoDismountAllEvent ()
 	{
-		VolumeInfoList mountedVolumes = Core->GetMountedVolumes();
+		VolumeInfoList mountedVolumes = Core->GetMountedVolumesWithStatus().Volumes;
 
 		if (!mountedVolumes.empty())
 		{
@@ -1441,35 +1472,55 @@ namespace VeraCrypt
 		// native callback, including before the first display snapshot exists.
 		try
 		{
-			if (!GetPreferences().DismountOnLogOff || GetWaitDialog()) return;
+			if (!GetPreferences().DismountOnLogOff) return;
+			if (GetWaitDialog())
+			{
+				SystemLog::WriteError ("Logout interrupted an operation. Check remaining LambCrypt mounts before disconnecting storage.");
+				return;
+			}
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (4);
+			OperationDeadline budget (deadline);
 			try { OnVolumesAutoDismounted(); }
 			catch (exception &e) { SystemLog::WriteException (e); }
 			catch (...) { }
 			VolumeInfoList remaining = GetVolumesForAutoDismount();
 
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (4);
-			while (!remaining.empty())
+			while (!remaining.empty() && !budget.Expired())
 			{
-				bool finalAttempt = std::chrono::steady_clock::now() >= deadline;
+				// Leave time for a final attempt without granting it a fresh deadline.
+				const bool finalAttempt = deadline - OperationDeadline::Clock::now() <= std::chrono::seconds (1);
 				VolumeInfoList retry;
 				foreach (shared_ptr <VolumeInfo> volume, remaining)
 				{
+					if (budget.Expired())
+					{
+						retry.push_back (volume);
+						continue;
+					}
 					try { DismountVolume (volume, finalAttempt && GetPreferences().ForceAutoDismount, false); }
-					// An unconfirmed teardown may still be in flight or may have removed the auxiliary mount.
-					catch (DismountServiceCleanupFailed &e) { SystemLog::WriteException (e); }
+					catch (DismountServiceCleanupFailed &e)
+					{
+						// The worker can be gone from discovery. Never retry an uncertain detach.
+						SystemLog::WriteException (e);
+					}
 					catch (exception &e) { SystemLog::WriteException (e); retry.push_back (volume); }
 				}
 				remaining.swap (retry);
-				if (finalAttempt || remaining.empty()) break;
-				Thread::Sleep (500);
+				if (finalAttempt || remaining.empty() || budget.Expired()) break;
+				Thread::Sleep (OperationDeadline::LimitSleep (500));
 			}
-			// A queued warning would never run once termination proceeds.
-			ShowUnconfirmedCleanupWarnings();
+			foreach (shared_ptr <VolumeInfo> volume, remaining)
+				SystemLog::WriteError ("Logout could not confirm dismount of slot "
+					+ StringConverter::ToSingle (static_cast <uint64> (volume->SlotNumber))
+					+ ". Check the volume list before disconnecting storage.");
+			// Never block logout on a modal acknowledgement.
+			for (const auto &warning : mUnconfirmedCleanupWarnings)
+				SystemLog::WriteError (StringConverter::ToSingle (warning.ToStdWstring()));
 		}
 		catch (exception &e) { SystemLog::WriteException (e); }
 		catch (...) { }
 #else
-		VolumeInfoList mountedVolumes = Core->GetMountedVolumes();
+		VolumeInfoList mountedVolumes = Core->GetMountedVolumesWithStatus().Volumes;
 		if (GetPreferences().BackgroundTaskEnabled && GetPreferences().DismountOnLogOff
 			&& !mountedVolumes.empty())
 		{
@@ -1497,7 +1548,7 @@ namespace VeraCrypt
 					Thread::Sleep (500);
 				}
 
-				mountedVolumes = Core->GetMountedVolumes();
+				mountedVolumes = Core->GetMountedVolumesWithStatus().Volumes;
 			}
 
 		}
@@ -1507,12 +1558,14 @@ namespace VeraCrypt
 #ifdef wxHAS_POWER_EVENTS
 	void GraphicUserInterface::OnPowerSuspending (wxPowerEvent& event)
 	{
-		size_t volumeCount = Core->GetMountedVolumes().size();
+		const auto before = Core->GetMountedVolumesWithStatus();
+		size_t volumeCount = before.Volumes.size();
 		if (GetPreferences().BackgroundTaskEnabled && GetPreferences().DismountOnPowerSaving && volumeCount > 0)
 		{
 			OnAutoDismountAllEvent();
 
-			if (Core->GetMountedVolumes().size() < volumeCount)
+			const auto after = Core->GetMountedVolumesWithStatus();
+			if (before.IsComplete() && after.IsComplete() && after.Volumes.size() < volumeCount)
 				ShowInfoTopMost (LangString["MOUNTED_VOLUMES_AUTO_UNMOUNTED"]);
 		}
 	}
@@ -2432,6 +2485,8 @@ namespace VeraCrypt
 			return frame->GetDisplayedVolumes();
 		}
 		return VolumeInfoList();
+#elif defined(TC_LINUX)
+		return Core->GetMountedVolumesWithStatus().Volumes;
 #else
 		return Core->GetMountedVolumes();
 #endif
@@ -2451,7 +2506,8 @@ namespace VeraCrypt
 			}
 			catch (DismountServiceCleanupFailed &e)
 			{
-				ReportUnconfirmedCleanup (e);
+				if (!OperationDeadline::Active())
+					ReportUnconfirmedCleanup (e);
 				throw;
 			}
 		}
@@ -2490,9 +2546,9 @@ namespace VeraCrypt
 	}
 #endif
 
-	void GraphicUserInterface::ExecuteWaitThreadRoutine (wxWindow *parent, WaitThreadRoutine *pRoutine) const
+	void GraphicUserInterface::ExecuteWaitThreadRoutine (wxWindow *parent, WaitThreadRoutine *pRoutine, std::function<wxString()> progress) const
 	{
-		WaitDialog dlg(parent, LangString["IDT_STATIC_MODAL_WAIT_DLG_INFO"], pRoutine);
+		WaitDialog dlg(parent, progress ? progress() : LangString["IDT_STATIC_MODAL_WAIT_DLG_INFO"], pRoutine, progress);
 		// Restore an outer wait, whose worker may still route requests through it.
 		finally_do_arg2 (WaitDialog**, &mWaitDialog, WaitDialog*, mWaitDialog, { *finally_arg = finally_arg2; });
 		mWaitDialog = &dlg;

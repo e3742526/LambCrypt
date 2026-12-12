@@ -262,6 +262,9 @@ namespace VeraCrypt
 		map <int, FavoriteVolume> FavoriteVolumesMenuMap;
 		bool ListItemRightClickEventPending;
 		VolumeInfoList MountedVolumes;
+#ifdef TC_LINUX
+		bool MountListComplete = false;
+#endif
 #ifdef TC_MACOSX
 		shared_ptr <VolumeDiscoveryState> VolumeDiscovery;
 		VolumeSnapshotState VolumeSnapshot;

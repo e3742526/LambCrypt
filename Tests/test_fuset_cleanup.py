@@ -129,6 +129,7 @@ def check_dismount_reporting(work, build_dir):
 #include <deque>
 #include <iostream>
 #include <map>
+#include <set>
 namespace VeraCrypt {
 struct wxString : std::wstring {
     wxString () {}
@@ -147,6 +148,8 @@ static struct { std::wstring operator[] (const char *key) const { return StringC
 enum Outcome { Unmounted, Busy, Unconfirmed, Failed };
 static std::map <std::wstring, std::deque <Outcome> > Plan;
 static bool ForceAnswer;
+static std::wstring Prompt;
+static std::wstring Forced;
 static std::wstring Info;
 static unsigned UnconfirmedReports;
 static unsigned TokenSessionCloseCalls;
@@ -169,7 +172,8 @@ class UserInterface {
 public:
     struct BusyScope { BusyScope (const UserInterface *) {} };
     void DismountVolumes (VolumeInfoList volumes, bool ignoreOpenFiles, bool interactive, bool emergencyCleanupRequested = false) const;
-    shared_ptr <VolumeInfo> DismountVolumeThread (shared_ptr <VolumeInfo> volume, bool, bool = true) const {
+    shared_ptr <VolumeInfo> DismountVolumeThread (shared_ptr <VolumeInfo> volume, bool force, bool = true) const {
+        if (force) Forced += wstring(volume->Path);
         CacheStateMatchedAtUnmount &= VolumePasswordCache::IsEmpty() == ExpectEmptyCacheAtUnmount
             && FavoritePasswordCache::IsEmpty() == ExpectEmptyCacheAtUnmount;
         std::deque <Outcome> &steps = Plan[wstring (volume->Path)];
@@ -180,7 +184,11 @@ public:
         if (outcome == Failed) throw ParameterIncorrect (SRC_POS);
         return volume;
     }
-    bool AskYesNo (const std::wstring &, bool, bool) const { return ForceAnswer; }
+    bool AskYesNo (const std::wstring &message, bool defaultYes, bool) const {
+        if (defaultYes) throw std::runtime_error("force must be opt-in");
+        Prompt = message;
+        return ForceAnswer;
+    }
     void ShowWarning (const std::wstring &) const {}
     void ShowInfo (const std::wstring &text) const { Info = text; }
     static wxString ExceptionToMessage (const exception &e) { return StringConverter::ToExceptionString (e); }
@@ -267,6 +275,15 @@ int Run () {
     Require (Has (r, L"service of A") && Info == L"LINUX_VOL_UNMOUNTED B", "unconfirmed retry reported success");
     std::cout << "PASS: multi-volume unmount reports every unconfirmed cleanup with other failures and cancellation\n";
     std::cout << "PASS: verbose unmount reporting follows successful attempts, including second-pass retries\n";
+    Forced.clear();
+    Require (Run ({Failed, Unmounted}, {Busy, Unmounted}, true, true) == L"<no error>", "mixed retry failed");
+    Require (Forced == L"B" && Prompt.find(L"B\n\n") == 0, "force escaped the named busy set");
+    UserInterface single;
+    VolumeInfoList one = Volumes(); one.pop_back();
+    Plan[L"A"] = {Busy, Unmounted}; ForceAnswer = true; Forced.clear();
+    single.DismountVolumes(one, false, true);
+    Require (Forced == L"A" && Prompt.find(L"A\n\n") == 0, "single force did not name its target");
+    std::cout << "PASS: explicit confirmation covers only the named busy volumes\n";
     CheckAutoDismountCache();
     return 0;
 }

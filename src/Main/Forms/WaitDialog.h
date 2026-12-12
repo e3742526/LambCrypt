@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Copyright (c) 2013-2026 AM Crypto. All rights reserved.
 
@@ -10,6 +11,7 @@
 #define TC_HEADER_Main_Forms_WaitDialog
 
 #include "Forms.h"
+#include <functional>
 #include "Main/Main.h"
 #include "Main/Application.h"
 #include <wx/msgqueue.h>
@@ -47,9 +49,11 @@ namespace VeraCrypt
 	class WaitDialog : public WaitDialogBase, public WaitThreadUI
 	{
 	public:
-		WaitDialog (wxWindow *parent, const wxString& label, WaitThreadRoutine* pRoutine)
-			: WaitDialogBase(parent), WaitThreadUI(pRoutine), m_bThreadRunning (false), m_timer (this)
+		WaitDialog (wxWindow *parent, const wxString& label, WaitThreadRoutine* pRoutine, std::function<wxString()> progress = {})
+			: WaitDialogBase(parent), WaitThreadUI(pRoutine), m_bThreadRunning (false), m_timer (this), Progress (progress)
 		{
+			if (Progress)
+				SetEscapeId (wxID_NONE);
 			WaitStaticText->SetLabel (label);
 			WaitProgessBar->Pulse();
 			Layout();
@@ -75,7 +79,12 @@ namespace VeraCrypt
 
 		virtual void OnWaitDialogInit( wxInitDialogEvent& event )
 		{
-			m_thread->Run();
+			if (m_thread->Run() != wxTHREAD_NO_ERROR)
+			{
+				m_pRoutine->m_pException = new UnknownException (SRC_POS);
+				EndModal (wxID_CANCEL);
+				return;
+			}
 			m_timer.Start(100);
 			m_bThreadRunning = true;
 		}
@@ -159,6 +168,7 @@ namespace VeraCrypt
 		void OnThreadCompletion(wxCommandEvent &)
 		{
 			m_bThreadRunning = false;
+			m_timer.Stop();
 			m_queue.Clear();
 			EndModal(0);
 		}
@@ -207,6 +217,16 @@ namespace VeraCrypt
 		void OnProgressTimer(wxTimerEvent& event)
 		{
 			WaitProgessBar->Pulse();
+			if (Progress)
+			{
+				const wxString label = Progress();
+				if (label != WaitStaticText->GetLabel())
+				{
+					WaitStaticText->SetLabel (label);
+					GetSizer()->Fit (this);
+					Layout();
+				}
+			}
 		}
 
 		virtual void Run(void) { ShowModal(); if (m_pRoutine->HasException()) ThrowException(m_pRoutine->m_pException); }
@@ -217,6 +237,7 @@ namespace VeraCrypt
 		WaitThread* m_thread;
 		bool m_bThreadRunning;
 		wxTimer m_timer;
+		std::function<wxString()> Progress;
 		wxMessageQueue<wxString> m_queue;
 	};
 }
