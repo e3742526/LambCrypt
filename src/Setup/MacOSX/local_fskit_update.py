@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -23,6 +24,7 @@ APP = Path("/Applications/LambCrypt-FSKit.app")
 APP_ID = "io.github.e3742526.LambCrypt.fskit"
 EXTENSION = Path("Contents/Extensions/LambCryptFSKit.appex")
 BINARY = Path("Contents/MacOS/LambCrypt-FSKit")
+WORKER_ROOT = Path("/private/tmp")
 INFO = Path("Contents/Info.plist")
 WORKER_PREFIXES = (".veracrypt_aux_mnt", "lambcrypt-fskit.", "lambcrypt-worker.", "lambcrypt-fat-repro-")
 
@@ -102,13 +104,52 @@ def application_info():
     return info
 
 
-def ensure_idle(team):
+def check_pending_attachments():
+    # FSKitService::RecordPendingAttachment uses the mount parent's fd.
+    # Its App Group peer can already be gone when an update is attempted.
+    for directory in WORKER_ROOT.iterdir():
+        if not re.fullmatch(r"lambcrypt-fskit\.[a-zA-Z0-9]{8}", directory.name):
+            continue
+        try:
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                continue
+            marker = directory / "attachment-pending"
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        raise RuntimeError(f"Found a pending attachment at {marker}. Check its exact image and worker "
+                           "using the reactivation runbook before updating.")
+
+
+def check_launch_job():
+    # A stale job may survive registration of the canonical extension.
+    # Missing or unreadable records provide no positive launch evidence.
+    agents = subprocess.run(["/usr/bin/pgrep", "-u", str(os.getuid()), "-x", "fskit_agent"],
+                            capture_output=True, text=True, timeout=5)
+    expected = APP / EXTENSION / "Contents/MacOS/LambCryptFSKit"
+    for pid in agents.stdout.split():
+        if not pid.isdecimal():
+            continue
+        job = f"pid/{pid}/{APP_ID}.module"
+        record = subprocess.run(["/bin/launchctl", "print", job], capture_output=True, text=True, timeout=5)
+        if record.returncode:
+            continue
+        program = re.search(r"^\s*program = (/.+)$", record.stdout, re.M)
+        if program and Path(program[1].strip()).resolve() != expected.resolve():
+            raise RuntimeError(f"launchd still references {program[1]} for {job}. "
+                               "Follow the activation recovery steps before replacing the installed app.")
+
+
+def ensure_idle(team, *, after_trial=False):
     mounts = run("/sbin/mount", timeout=8).decode()
     if re.search(r"\(lambcryptfs,|\.veracrypt_aux_mnt|lambcrypt-fskit\.", mounts, re.I):
         raise RuntimeError("Dismount LambCrypt volumes and confirm auxiliary cleanup before installing.")
     processes = run("/bin/ps", "-axo", "comm=").decode().splitlines()
     names = {Path(item.strip()).name.lower() for item in processes}
-    if names & {"lambcrypt", "lambcrypt-fskit", "lambcryptfskit", "veracrypt"}:
+    # macOS may keep the verified extension resident after its last mount.
+    # Replacement still requires the extension to exit.
+    if names & {"lambcrypt", "lambcrypt-fskit", "veracrypt"} or ("lambcryptfskit" in names and not after_trial):
         raise RuntimeError("Close LambCrypt and VeraCrypt and wait for their workers and extensions to exit.")
     images = plistlib.loads(run("/usr/bin/hdiutil", "info", "-plist", timeout=8)).get("images")
     if not isinstance(images, list):
@@ -120,6 +161,7 @@ def ensure_idle(team):
         if any(part.startswith(WORKER_PREFIXES) for part in Path(path).parts):
             raise RuntimeError("A LambCrypt or VeraCrypt Disk Images attachment is still present.")
 
+    check_pending_attachments()
     group = Path.home() / "Library/Group Containers" / f"{team}.lambcrypt-fskit"
     if not group.exists():
         return
@@ -172,6 +214,7 @@ def publish(candidate, backup, team):
             subprocess.run(["/usr/bin/unzip", "-tq", backup], check=True)
             print(f"Previous app archived at {backup}", flush=True)
         ensure_idle(team)
+        check_launch_job()
         extension_registrations()
         # Swap atomically on APFS. For a first install, require the destination
         # to still be absent. Both operations stay on the Applications volume.
@@ -190,6 +233,7 @@ def update(args, state):
     if old_info and old_info.get("LambCryptFSKitIPCGroup") != f"{team}.lambcrypt-fskit":
         raise RuntimeError("The installed app and the selected development identity use different App Groups.")
     if not args.build_only:
+        check_launch_job()
         ensure_idle(team)
         extension_registrations()
     counter = state / "last-build-version"
@@ -254,13 +298,29 @@ def update(args, state):
         raise RuntimeError("Installation is preserved. Check File System Extensions and the reactivation runbook.")
     if len(extension_registrations()) != 1:
         raise RuntimeError("Installation is preserved. PlugInKit did not list exactly one canonical extension.")
+    print("Registration and enablement verified for the canonical extension.", flush=True)
     if args.smoke:
         env = dict(os.environ, LAMBCRYPT_LICENSE_ACCEPTED="1")
-        subprocess.run([sys.executable, "-B", ROOT / "Tests/test_macos_gui_lifecycle.py",
-                        "--isolated-host", "--fskit-routed-fat", "12", "--binary", APP / BINARY],
-                       env=env, check=True, timeout=300)
+        try:
+            subprocess.run([sys.executable, "-B", ROOT / "Tests/test_macos_gui_lifecycle.py",
+                            "--isolated-host", "--fskit-routed-fat", "12", "--binary", APP / BINARY],
+                           env=env, check=True, timeout=300)
+            # Allow a worker to finish releasing its last reservation.
+            for attempt in range(6):
+                try:
+                    ensure_idle(team, after_trial=True)
+                    break
+                except RuntimeError:
+                    if attempt == 5:
+                        raise
+                    time.sleep(1)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"Installed app preserved. Launch or lifecycle verification incomplete. "
+                               f"Review the test artifacts and reactivation runbook. {error}") from error
+        print("Verified the running extension, write, read-only remount and final cleanup.")
     else:
-        print("The canonical module is enabled. Disposable mount testing was skipped.")
+        print("Verification incomplete. Launch and disposable mounts remain untested. "
+              "Run the routed FAT12 trial on an isolated Mac before switching.")
 
 
 def main():

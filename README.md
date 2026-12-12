@@ -158,43 +158,34 @@ regression check.
 
 You need an Apple silicon Mac running macOS 26 or later.
 
-1. Install the Xcode Command Line Tools and [Homebrew](https://brew.sh), then
-   the build dependencies:
+1. Follow the [local installation procedure](fskit-reactivation-runbook.md#build-sign-and-install).
+   It uses Xcode, a static wxWidgets build, an Apple Development identity and
+   the FSKit provisioning profile for this Mac. The updater builds a committed
+   revision and preserves a rollback archive when replacing the canonical app.
+2. Enable **LambCrypt FSKit** under System Settings → General → Login Items &
+   Extensions → By Category → File System Extensions. Keep the working
+   installation available during verification.
+3. On an isolated Mac, run the [routed FAT12 trial](Tests/README-macos-lifecycle.md#ordinary-fskit-fat-routing)
+   or use the updater's `--smoke` option. Confirm the running extension belongs
+   to the installed app on both mounts, the read-only remount returns the
+   written data, and cleanup completes. If registration succeeds but launch
+   fails, follow the [activation recovery steps](fskit-reactivation-runbook.md#diagnose-or-recover-activation).
 
-   ```sh
-   xcode-select --install
-   brew install wxwidgets
-   ```
+The installed executable is
+`/Applications/LambCrypt-FSKit.app/Contents/MacOS/LambCrypt-FSKit`.
+Use that path for `--text --test` or to set up a `lambcrypt` command link.
+The Homebrew-linked `-b` build is a development option. The local updater
+requires a static build with system-only dynamic dependencies.
 
-2. Configure an Apple Development identity and the FSKit Module provisioning
-   profile for your Mac using the
-   [integrator checklist](FSKIT-MIGRATION.md#integrator-checklist). Source your
-   private signing environment and build the signed app:
-
-   ```sh
-   git clone https://github.com/e3742526/LambCrypt.git
-   cd LambCrypt
-   ./src/Build/build_lambcrypt_macosx.sh -b -s
-   ```
-
-   The app is written to `src/Main/LambCrypt-FSKit.app`. A `-b` build links to
-   Homebrew's wxWidgets, so keep that package installed.
-
-3. On a first install, copy the app to `/Applications` and launch it:
-
-   ```sh
-   cp -R src/Main/LambCrypt-FSKit.app /Applications/
-   open /Applications/LambCrypt-FSKit.app
-   ```
-
-4. In System Settings → General → Login Items & Extensions → By Category →
-   File System Extensions, enable **LambCrypt FSKit**. Run the
-   [activation and disposable-volume checks](Tests/README-macos-lifecycle.md#signed-fskit-gui-preflight).
-
-   The installed executable is
-   `/Applications/LambCrypt-FSKit.app/Contents/MacOS/LambCrypt-FSKit`.
-   Use that path for `--text --test` or to set up a `lambcrypt` command link.
-   Earlier `LambCrypt.app` installations can coexist during verification.
+FSKit needs direct access to device-hosted volumes from the login account.
+Try read-only access for a device you can read but cannot write. File
+containers on mounted external storage follow the ordinary file path.
+For mounts, omit `--filesystem` or use `auto` for automatic detection.
+Use `none` to attach without a filesystem. Explicit types apply to creation.
+New automatic FAT favorites get a fresh mount folder each time. Earlier
+blank favorites still mean attach only. If a saved folder is unavailable,
+the GUI offers Choose Folder or Automatic for that mount. The saved
+favorite keeps its original folder.
 
 ## Linux
 
@@ -243,9 +234,11 @@ different command names, app names and preferences folders.
 
 1. Dismount all volumes in VeraCrypt before mounting them in LambCrypt.
    Don't mount the same volume in both programs at once.
-2. Optional: to keep your settings, quit both programs and copy the XML files
-   (`Configuration.xml`, `Favorite Volumes.xml`, `Default Keyfiles.xml` and
-   any others) from VeraCrypt's folder to LambCrypt's:
+2. To keep settings, quit both programs and back up the LambCrypt settings
+   folder. Compare the two copies of `Favorite Volumes.xml` in a text editor
+   before replacing anything. Copy only the XML files you want to import,
+   such as `Configuration.xml`, `Favorite Volumes.xml` or `Default Keyfiles.xml`.
+   Copying a file replaces the existing list. It does not merge the entries.
 
    | System | VeraCrypt folder | LambCrypt folder |
    | --- | --- | --- |
@@ -295,8 +288,8 @@ expects the wxWidgets sources next to the checkout: if `src` is
 Use the [local signing template](src/Setup/MacOSX/signing.env.example) to set
 signing values outside the checkout. Keep certificates and their private keys
 in Keychain. FSKit supports Apple Development signing
-with a matching FSKit Module provisioning profile. The [FSKit migration
-plan](FSKIT-MIGRATION.md#integrator-checklist) covers setup and verification.
+with a matching FSKit Module provisioning profile. The [local FSKit
+runbook](fskit-reactivation-runbook.md#build-sign-and-install) covers setup and verification.
 
 Test instructions are in [Tests/README-macos-lifecycle.md](Tests/README-macos-lifecycle.md).
 

@@ -23,6 +23,22 @@ python3 Tests/test_fuset_cleanup.py --build-dir "$VC_TEST_BUILD_SRC"
 python3 Tests/test_fuset_aux_directory.py --build-dir "$VC_TEST_BUILD_SRC"
 ```
 
+For the targeted reliability checks, set `WX_BUILD` to the matching static
+wxWidgets build directory. These checks were run with wxWidgets 3.2.10.
+They use temporary files, simulated volume records and injected failures.
+They leave installed applications and mounted volumes alone.
+
+```sh
+python3 -B Tests/test_macos_reliability.py --build-dir "$VC_TEST_BUILD_SRC" --wx-config "$WX_BUILD/wx-config"
+python3 -B Tests/test_macos_local_fskit_update.py
+python3 -B Tests/test_macos_gui_lifecycle_preflight.py
+```
+
+The reliability harness checks the wx command parser, format and teardown
+outcomes, XML and favorite recovery, mount identity, device access and
+partial Linux control inventories. The preflight fixtures exercise the
+updater and activation guards without installing an app.
+
 The password-cache check exercises concurrent reads, stores, and wipes under
 ThreadSanitizer. It then opens a disposable VeraCrypt fixture using a password
 snapshot retrieved before the wipe. Compile the cache implementation into the
@@ -316,6 +332,10 @@ test system with the canonical development-signed bundle. Run each case separate
 so a retained image stops the next trial. This mode uses an ordinary
 LambCrypt mount and checks that the app selected the kernel FAT driver.
 It checks the exact device, expected FAT width and requested access mode.
+On both the writable mount and the read-only remount, the trial asks the
+kernel for the running extension's executable path. It must match the
+extension in the canonical app. Missing or conflicting paths fail the trial.
+Use `--keep-artifacts` to retain each pass's `*-extension.txt` record.
 
 ```sh
 VC_FSKIT_CLI=/Applications/LambCrypt-FSKit.app/Contents/MacOS/LambCrypt-FSKit

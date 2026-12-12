@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -850,6 +851,38 @@ namespace VeraCrypt
 					mountOptions.Kdf = Kdf;
 					mountOptions.EMVSupportEnabled = Gui->GetPreferences().EMVSupportEnabled;
 
+#ifdef TC_MACOSX
+					class FormatRoutine : public WaitThreadRoutine
+					{
+					public:
+						FormatRoutine (MountOptions &options, const char *formatter, uint64 size)
+							: Options (options), Formatter (formatter), Size (size), Step (MacFormatStep::Mounting) { }
+						void ExecutionCode () override { FormatMacOSXVolume (Options, Formatter, Size, Step); }
+						MountOptions &Options;
+						string Formatter;
+						uint64 Size;
+						std::atomic<MacFormatStep> Step;
+					} routine (mountOptions, fsFormatter, VolumeSize);
+					auto lastStep = MacFormatStep::Mounting;
+					auto started = std::chrono::steady_clock::now();
+					Gui->ExecuteWaitThreadRoutine (this, &routine, [&] () -> wxString {
+						const auto step = routine.Step.load();
+						if (lastStep != step)
+						{
+							lastStep = step;
+							started = std::chrono::steady_clock::now();
+						}
+						if (step == MacFormatStep::Formatting && std::chrono::steady_clock::now() - started >= std::chrono::seconds (30))
+							return LangString["FSKIT_FORMAT_STILL_RUNNING"];
+						switch (step)
+						{
+						case MacFormatStep::Mounting: return LangString["FORMAT_STAGE_PREPARING_TEMP_VOLUME"];
+						case MacFormatStep::Preparing: return LangString["FORMAT_STAGE_PREPARING_TEMP_DEVICE"];
+						case MacFormatStep::Formatting: return StringFormatter (LangString["FORMAT_STAGE_CREATING_FILESYSTEM"], fsFormatter);
+						default: return LangString["FORMAT_STAGE_DISMOUNTING_TEMP_VOLUME"];
+						}
+					});
+#else
 					shared_ptr <VolumeInfo> volume = Core->MountVolume (mountOptions);
 					finally_do_arg (shared_ptr <VolumeInfo>, volume, { Core->DismountVolume (finally_arg, true); });
 
@@ -862,20 +895,6 @@ namespace VeraCrypt
 					// Temporarily take ownership of the device if the user is not an administrator
 					DevicePath virtualDevice = volume->VirtualDevice;
 					DevicePath formatterDevice = virtualDevice;
-#ifdef TC_MACOSX
-					string virtualDeviceStr = virtualDevice;
-					virtualDevice = GetMacOSXRawDevicePath (virtualDeviceStr);
-					formatterDevice = virtualDevice;
-
-					MacOSXFormatterDeviceOwnerRestoreList changedDeviceOwners;
-					finally_do_arg (MacOSXFormatterDeviceOwnerRestoreList *, &changedDeviceOwners,
-					{
-						RestoreMacOSXFormatterDeviceOwners (*finally_arg);
-					});
-					bool useElevatedAPFSFormatter = UseElevatedMacOSXAPFSFormatter (fsFormatter);
-					if (!useElevatedAPFSFormatter)
-						PrepareMacOSXFormatterDevice (formatterDevice, changedDeviceOwners);
-#else
 #ifdef TC_OPENBSD
 					if (SelectedFilesystemType == VolumeCreationOptions::FilesystemType::FFS)
 						formatterDevice = GetOpenBSDRawFormatterDevicePath (virtualDevice);
@@ -909,7 +928,6 @@ namespace VeraCrypt
 						if (finally_arg2.SystemId != (uid_t) -1)
 							Core->SetFileOwner (finally_arg, finally_arg2);
 					});
-#endif
 
 					// Create filesystem
 					list <string> args;
@@ -931,25 +949,16 @@ namespace VeraCrypt
 						}
 					}
 
-#ifdef TC_MACOSX
-					if (IsMacOSXExFATFormatter (fsFormatter))
-						AddMacOSXExFATFormatterArgs (args);
-
-					if (IsMacOSXAPFSFormatter (fsFormatter) && !useElevatedAPFSFormatter)
-						AddMacOSXAPFSFormatterUserArgs (args);
-#endif
-
 					args.push_back (string (formatterDevice));
 
 					SetCreationProgressText (StringFormatter (LangString["FORMAT_STAGE_CREATING_FILESYSTEM"], fsFormatter));
-#ifdef TC_MACOSX
-					ExecuteMacOSXFilesystemFormatter (fsFormatter, args);
-#elif defined (TC_OPENBSD)
+#ifdef TC_OPENBSD
 					ExecuteOpenBSDFilesystemFormatter (fsFormatter, args);
 #else
 					Process::Execute (fsFormatter, args);
 #endif
 					SetCreationProgressText (LangString["FORMAT_STAGE_DISMOUNTING_TEMP_VOLUME"]);
+#endif // TC_MACOSX
 				}
 #endif // TC_UNIX
 
@@ -980,6 +989,14 @@ namespace VeraCrypt
 			}
 #ifdef TC_MACOSX
 			ShowMacOSXVolumeCreationError (SelectedVolumePath, e);
+			// A failed dismount can leave a live worker owning a completed container.
+			if (dynamic_cast <const DismountServiceCleanupFailed *> (&e)
+				|| dynamic_cast <const MountServiceCleanupFailed *> (&e)
+				|| dynamic_cast <const VolumeDiscoveryFailed *> (&e))
+			{
+				Close();
+				return;
+			}
 #else
 			Gui->ShowError (e);
 #endif

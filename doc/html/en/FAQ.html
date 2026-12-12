@@ -718,29 +718,13 @@ In order to be able to index a VeraCrypt volume through Windows Search, the volu
 <strong>I'm encountering an "Operation not permitted" error with LambCrypt on macOS when trying to mount a file container. How can I resolve this?</strong></div>
 <div style="text-align:left; margin-top:19px; margin-bottom:19px; padding-top:0px; padding-bottom:0px">
 
-<p>This error can appear as <code>Operation not permitted: /var/folders/w6/d2xssyzx.../T/.veracrypt_aux_mnt1/control VeraCrypt::File::Open:232</code> when LambCrypt lacks the necessary macOS permissions.</p>
-
-<ul>
-<li>Granting Full Disk Access to LambCrypt
-<ol>
-    <li>Go to <code>Apple Menu</code> > <code>System Settings</code>.</li>
-    <li>Click on the <code>Privacy & Security</code> tab.</li>
-    <li>Scroll down and select <code>Full Disk Access</code>.</li>
-    <li>Click the <code>+</code> button, navigate to your Applications folder, select <code>LambCrypt</code>, and click <code>Open</code>.</li>
-    <li>Enable Full Disk Access for LambCrypt.</li>
-    <li>Close System Settings and try using LambCrypt again.</li>
-</ol>
-</li>
-<li>Launching LambCrypt with sudo
-<p>You can launch LambCrypt from Terminal using elevated permissions.</p>
-
-<pre>
-sudo /Applications/LambCrypt.app/Contents/MacOS/LambCrypt
-</pre>
-
-<p>Grant the necessary permissions in System Settings whenever possible.</p>
-</li>
-</ul>
+<p>Run <code>/Applications/LambCrypt-FSKit.app</code> from your normal login session.
+FSKit requires that session. Launching the app with administrator privileges prevents it from using the extension.</p>
+<p>Check that your account and the app can access the container and its folder. For a device-hosted
+volume, the account needs direct device access. Select read-only mode if you have only read access.</p>
+<p>Check File System Extensions in System Settings. If the enabled extension still fails to launch,
+follow the activation recovery procedure in <code>fskit-reactivation-runbook.md</code> in the project
+checkout. Verify the running extension path and a disposable mount before switching installations.</p>
 </div>
 <div style="text-align:left; margin-top:19px; margin-bottom:19px; padding-top:0px; padding-bottom:0px">
 <strong style="text-align:left">Why does VeraCrypt show an unknown device in its list that doesn't appear as a physical disk in Windows Disk Management or in DiskPart output?</strong></div>

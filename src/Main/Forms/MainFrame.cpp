@@ -124,7 +124,7 @@ namespace VeraCrypt
 		SetName (Application::GetName());
 		SetTitle (Application::GetName());
 		SetIcon (Resources::GetVeraCryptIcon());
-#ifdef TC_MACOSX
+#if defined(TC_MACOSX) || defined(TC_LINUX)
 		CreateStatusBar();
 #endif
 
@@ -242,7 +242,20 @@ namespace VeraCrypt
 			size_t newItemCount = 0;
 			foreach_ref (const VolumeInfo &volume, volumes)
 			{
-				newFavorites.push_back (shared_ptr <FavoriteVolume> (new FavoriteVolume (volume.Path, volume.MountPoint, volume.SlotNumber, volume.Protection == VolumeProtection::ReadOnly, volume.SystemEncryption)));
+				auto favorite = make_shared <FavoriteVolume> (volume.Path, volume.MountPoint, volume.SlotNumber,
+					volume.Protection == VolumeProtection::ReadOnly, volume.SystemEncryption);
+#ifdef VC_MACOSX_FSKIT
+				if (!VolumeSnapshot.IsFresh() || volume.Discovery != VolumeInfo::ImageAttached)
+					throw VolumeDiscoveryFailed (SRC_POS, wstring (volume.Path));
+				const string auxiliary = volume.AuxMountPoint;
+				if (auxiliary.find ("/private/tmp/lambcrypt-fskit.") == 0
+					&& string (volume.MountPoint) == auxiliary.substr (0, auxiliary.rfind ('/')) + "/volume")
+				{
+					favorite->MountPoint = DirectoryPath();
+					favorite->Automatic = true;
+				}
+#endif
+				newFavorites.push_back (favorite);
 				++newItemCount;
 			}
 
@@ -343,6 +356,8 @@ namespace VeraCrypt
 #ifdef TC_MACOSX
 		// An unacknowledged unconfirmed cleanup must not disappear with the app.
 		return VolumeSnapshot.CanConfirmEmpty (MountedVolumes.empty()) && !Gui->HasUnconfirmedCleanupWarnings();
+#elif defined(TC_LINUX)
+		return MountListComplete && MountedVolumes.empty();
 #else
 		return MountedVolumes.empty();
 #endif
@@ -778,7 +793,8 @@ namespace VeraCrypt
 			void OnExitMenuItemSelected (wxCommandEvent& event)
 			{
 				Busy = true;
-				if (Core->GetMountedVolumes().empty() || Gui->AskYesNo (LangString ["CONFIRM_EXIT"], false, true))
+				const auto discovery = Core->GetMountedVolumesWithStatus();
+				if ((discovery.IsComplete() && discovery.Volumes.empty()) || Gui->AskYesNo (LangString ["CONFIRM_EXIT"], false, true))
 					Frame->Close (true);
 				Busy = false;
 			}
@@ -985,6 +1001,10 @@ namespace VeraCrypt
 		{
 			if (event.CanVeto())
 				event.Veto();
+#ifdef TC_MACOSX
+			else
+				Gui->OnLogOff(); // Records the interrupted operation without a nested dismount.
+#endif
 			return;
 		}
 		if (GetPreferences().WipeCacheOnClose)
@@ -1159,6 +1179,10 @@ namespace VeraCrypt
 				mountOptions.Pim = CmdLine->ArgPim;
 			}
 			favorite.ToMountOptions (mountOptions);
+#ifdef VC_MACOSX_FSKIT
+			if (!Gui->ResolveFavoriteMountPoint (mountOptions))
+				return;
+#endif
 
 			shared_ptr <VolumeInfo> volume = Gui->MountVolume (mountOptions);
 			if (volume)
@@ -1329,7 +1353,11 @@ namespace VeraCrypt
 		if (IsMountedSlotSelected())
 		{
 			Gui->AppendToMenu (popup, LangString["UNMOUNT"], this, wxCommandEventHandler (MainFrame::OnDismountVolumeMenuItemSelected));
-			Gui->AppendToMenu (popup, LangString["OPEN"], this, wxCommandEventHandler (MainFrame::OnOpenVolumeMenuItemSelected));
+#ifdef TC_MACOSX
+			const auto selected = GetSelectedVolume();
+			if (selected && VolumeSnapshot.IsFresh() && selected->Discovery == VolumeInfo::ImageAttached && !selected->MountPoint.IsEmpty())
+#endif
+				Gui->AppendToMenu (popup, LangString["OPEN"], this, wxCommandEventHandler (MainFrame::OnOpenVolumeMenuItemSelected));
 			Gui->AppendToMenu (popup, LangString["LINUX_DESELECT"], this, wxCommandEventHandler (MainFrame::OnClearSlotSelectionMenuItemSelected));
 
 			popup.AppendSeparator();
@@ -1507,6 +1535,13 @@ namespace VeraCrypt
 
 		if (!path.IsEmpty())
 		{
+#ifdef VC_MACOSX_FSKIT
+			if (access (string (path).c_str(), R_OK) != 0)
+			{
+				Gui->ShowError (LangString["FSKIT_DEVICE_ACCESS"]);
+				return;
+			}
+#endif
 			SetVolumePath (path);
 			OnMountVolumeMenuItemSelected (event);
 		}
@@ -1747,7 +1782,7 @@ namespace VeraCrypt
 #ifdef TC_MACOSX
 	void MainFrame::OpenMountedVolume (const shared_ptr <VolumeInfo> &selected) const
 	{
-		if (!selected || selected->MountPoint.IsEmpty() || Gui->GetWaitDialog()) return;
+		if (!selected || Gui->GetWaitDialog()) return;
 		if (VolumeSnapshot.IsFresh())
 		{
 			const auto volumes = GetMountedVolumesBySlot (MountedVolumes);
@@ -1755,9 +1790,18 @@ namespace VeraCrypt
 			if (entry != volumes.end())
 			{
 				const auto &current = entry->second;
-				if (current->IsSameMountInstance (*selected)
-					&& current->Discovery == VolumeInfo::ImageAttached && !current->MountPoint.IsEmpty())
+				if (current->IsSameMountInstance (*selected) && current->Discovery == VolumeInfo::ImageAbsent)
 				{
+					Gui->ShowWarning (LangString["VOLUME_IMAGE_ABSENT"]);
+					return;
+				}
+				if (current->IsSameMountInstance (*selected) && current->Discovery == VolumeInfo::ImageAttached)
+				{
+					if (current->MountPoint.IsEmpty())
+					{
+						Gui->ShowWarning (LangString["VOLUME_ATTACHED_NO_FOLDER"]);
+						return;
+					}
 					try
 					{
 						wxBusyCursor busy;
@@ -1824,7 +1868,8 @@ namespace VeraCrypt
 	}
 	static void IndicatorOnExitMenuItemSelected (GtkWidget *widget, MainFrame *self) {
 		self->SetBusy(true);
-		if (Core->GetMountedVolumes().empty() || Gui->AskYesNo (LangString ["CONFIRM_EXIT"], false, true))
+		const auto discovery = Core->GetMountedVolumesWithStatus();
+		if ((discovery.IsComplete() && discovery.Volumes.empty()) || Gui->AskYesNo (LangString ["CONFIRM_EXIT"], false, true))
 			self->Close (true);
 		self->SetBusy(false);
 	}
@@ -1987,6 +2032,12 @@ namespace VeraCrypt
 				thread.Detach();
 			}
 		}
+#elif defined(TC_LINUX)
+		MountListComplete = false;
+		VolumeDiscoveryResult discovery = Core->GetMountedVolumesWithStatus();
+		MountListComplete = discovery.IsComplete();
+		MountedVolumes = discovery.Volumes;
+		SetStatusText (discovery.IsComplete() ? wxString() : LangString["VOLUME_DISCOVERY_PARTIAL"]);
 #else
 		MountedVolumes = Core->GetMountedVolumes();
 #endif
@@ -2018,6 +2069,8 @@ namespace VeraCrypt
 					fields[ColumnMountPoint] = LangString["VOLUME_STATUS_UNKNOWN"];
 				else if (volume->Discovery == VolumeInfo::ImageAbsent)
 					fields[ColumnMountPoint] = LangString["VOLUME_IMAGE_ABSENT"];
+				else if (volume->MountPoint.IsEmpty())
+					fields[ColumnMountPoint] = LangString["VOLUME_ATTACHED_NO_FOLDER"];
 #endif
 #endif
 				fields[ColumnPath] = volume->Path;

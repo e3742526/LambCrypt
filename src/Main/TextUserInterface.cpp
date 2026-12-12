@@ -1206,6 +1206,10 @@ namespace VeraCrypt
 			mountOptions.Keyfiles = options->Keyfiles;
 			mountOptions.EMVSupportEnabled = true;
 
+#ifdef TC_MACOSX
+			std::atomic<MacFormatStep> step (MacFormatStep::Mounting);
+			FormatMacOSXVolume (mountOptions, fsFormatter, options->Size, step);
+#else
 			shared_ptr <VolumeInfo> volume = Core->MountVolume (mountOptions);
 			finally_do_arg (shared_ptr <VolumeInfo>, volume, { Core->DismountVolume (finally_arg, true); });
 
@@ -1214,20 +1218,6 @@ namespace VeraCrypt
 			// Temporarily take ownership of the device if the user is not an administrator
 			DevicePath virtualDevice = volume->VirtualDevice;
 			DevicePath formatterDevice = virtualDevice;
-#ifdef TC_MACOSX
-			string virtualDeviceStr = virtualDevice;
-			virtualDevice = GetMacOSXRawDevicePath (virtualDeviceStr);
-			formatterDevice = virtualDevice;
-
-			MacOSXFormatterDeviceOwnerRestoreList changedDeviceOwners;
-			finally_do_arg (MacOSXFormatterDeviceOwnerRestoreList *, &changedDeviceOwners,
-			{
-				RestoreMacOSXFormatterDeviceOwners (*finally_arg);
-			});
-			bool useElevatedAPFSFormatter = UseElevatedMacOSXAPFSFormatter (fsFormatter);
-			if (!useElevatedAPFSFormatter)
-				PrepareMacOSXFormatterDevice (formatterDevice, changedDeviceOwners);
-#else
 #ifdef TC_OPENBSD
 			if (options->Filesystem == VolumeCreationOptions::FilesystemType::FFS)
 				formatterDevice = GetOpenBSDRawFormatterDevicePath (virtualDevice);
@@ -1261,7 +1251,6 @@ namespace VeraCrypt
 				if (finally_arg2.SystemId != (uid_t) -1)
 					Core->SetFileOwner (finally_arg, finally_arg2);
 			});
-#endif
 
 			// Create filesystem
 			list <string> args;
@@ -1283,23 +1272,14 @@ namespace VeraCrypt
 				}
 			}
 
-#ifdef TC_MACOSX
-			if (IsMacOSXExFATFormatter (fsFormatter))
-				AddMacOSXExFATFormatterArgs (args);
-
-			if (IsMacOSXAPFSFormatter (fsFormatter) && !useElevatedAPFSFormatter)
-				AddMacOSXAPFSFormatterUserArgs (args);
-#endif
-
 			args.push_back (string (formatterDevice));
 
-#ifdef TC_MACOSX
-			ExecuteMacOSXFilesystemFormatter (fsFormatter, args);
-#elif defined (TC_OPENBSD)
+#ifdef TC_OPENBSD
 			ExecuteOpenBSDFilesystemFormatter (fsFormatter, args);
 #else
 			Process::Execute (fsFormatter, args);
 #endif
+#endif // TC_MACOSX
 		}
 #endif // TC_UNIX
 

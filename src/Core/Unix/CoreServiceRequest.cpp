@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -99,7 +100,11 @@ namespace VeraCrypt
 
 	bool DismountVolumeRequest::RequiresElevation () const
 	{
-#ifdef TC_MACOSX
+#ifdef VC_MACOSX_FSKIT
+		// Teardown uses the worker's open file. Lost device access must not
+		// switch the request away from the login session owning the mount.
+		return false;
+#elif defined(TC_MACOSX)
 		if (MountedVolumeInfo->Path.IsDevice())
 		{
 			try
@@ -281,7 +286,27 @@ namespace VeraCrypt
 
 	bool MountVolumeRequest::RequiresElevation () const
 	{
-#ifdef TC_MACOSX
+#ifdef VC_MACOSX_FSKIT
+		if (Options->Path->IsDevice())
+		{
+			const bool readOnly = Options->Protection == VolumeProtection::ReadOnly;
+			try
+			{
+				File file;
+				file.Open (*Options->Path, readOnly ? File::OpenRead : File::OpenReadWrite);
+			}
+			catch (const SystemException &e)
+			{
+				if (e.GetErrorCode() != EACCES && e.GetErrorCode() != EPERM && e.GetErrorCode() != EROFS)
+					throw;
+				throw SystemException (SRC_POS, wstring (*Options->Path) +
+					(readOnly ? L"\nFSKit needs direct read access from your login account."
+					          : L"\nFSKit needs direct write access from your login account. Try a read-only mount.")
+					+ L" Administrator authorization cannot start this FSKit session.", e.GetErrorCode());
+			}
+		}
+		return false;
+#elif defined(TC_MACOSX)
 		if (Options->Path->IsDevice())
 		{
 			try

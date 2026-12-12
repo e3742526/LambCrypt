@@ -15,6 +15,7 @@
 #ifdef TC_LINUX
 #include <algorithm>
 #endif
+#include <cerrno>
 #include <climits>
 #include <langinfo.h>
 #include <set>
@@ -168,13 +169,15 @@ namespace VeraCrypt
 	{
 		try
 		{
-			VolumeInfoList mountedVolumes = Core->GetMountedVolumes();
+			VolumeDiscoveryResult discovery = Core->GetMountedVolumesWithStatus();
 
-			if (mountedVolumes.size() < 1)
+			if (discovery.Volumes.empty() && discovery.IsComplete())
 				ShowInfo (LangString["NO_VOLUMES_MOUNTED"]);
 
 			BusyScope busy (this);
-			DismountVolumes (mountedVolumes, ignoreOpenFiles, interactive);
+			DismountVolumes (discovery.Volumes, ignoreOpenFiles, interactive);
+			if (!discovery.IsComplete())
+				throw VolumeDiscoveryFailed (SRC_POS, wstring (discovery.UnresolvedMounts.front()));
 		}
 		catch (exception &e)
 		{
@@ -221,7 +224,9 @@ namespace VeraCrypt
 
 		wxString message;
 		bool twoPassMode = volumes.size() > 1;
-		bool volumesInUse = false;
+		// Retry other transient errors normally, even if the user approves force for busy mounts.
+		set <const VolumeInfo *> busyVolumes;
+		wstring busyPaths;
 		bool firstPass = true;
 		// A volume with unconfirmed cleanup may already have left discovery.
 		// Report each failure even when another volume fails or a forced unmount is declined.
@@ -245,7 +250,8 @@ namespace VeraCrypt
 					try
 					{
 						BusyScope busy (this);
-						volume = DismountVolumeThread (volume, ignoreOpenFiles, interactive);
+						const bool force = ignoreOpenFiles || (!firstPass && interactive && busyVolumes.count (volume.get()));
+						volume = DismountVolumeThread (volume, force, interactive);
 					}
 					catch (MountedVolumeInUse&)
 					{
@@ -254,13 +260,14 @@ namespace VeraCrypt
 
 						if (twoPassMode || !interactive)
 						{
-							volumesInUse = true;
+							busyVolumes.insert (volume.get());
+							busyPaths += wstring (volume->Path) + L"\n";
 							volumesLeft.push_back (volume);
 							continue;
 						}
 						else
 						{
-							if (AskYesNo (LangString["UNMOUNT_LOCK_FAILED"], true, true))
+							if (AskYesNo (wstring (volume->Path) + L"\n\n" + LangString["UNMOUNT_LOCK_FAILED"], false, true))
 							{
 								BusyScope busy (this);
 								volume = DismountVolumeThread (volume, true);
@@ -342,13 +349,9 @@ namespace VeraCrypt
 				{
 					volumes = volumesLeft;
 
-					if (volumesInUse && interactive)
-					{
-						if (AskYesNo (LangString["UNMOUNTALL_LOCK_FAILED"], true, true))
-							ignoreOpenFiles = true;
-						else
-							throw UserAbort (SRC_POS);
-					}
+					if (!busyVolumes.empty() && interactive
+						&& !AskYesNo (busyPaths + L"\n" + LangString["UNMOUNTALL_LOCK_FAILED"], false, true))
+						throw UserAbort (SRC_POS);
 				}
 				else
 					break;
@@ -391,6 +394,11 @@ namespace VeraCrypt
 			prop << LangString["VIRTUAL_DEVICE"] << L": " << wstring (volume.VirtualDevice) << L'\n';
 #endif
 			prop << LangString["MOUNT_POINT"] << L": " << wstring (volume.MountPoint) << L'\n';
+#ifdef VC_MACOSX_FSKIT
+			if (volume.MountPoint.IsEmpty())
+				prop << LangString[volume.Discovery == VolumeInfo::ImageAttached ? "VOLUME_ATTACHED_NO_FOLDER"
+					: volume.Discovery == VolumeInfo::ImageAbsent ? "VOLUME_IMAGE_ABSENT" : "VOLUME_STATUS_UNKNOWN"] << L'\n';
+#endif
 			prop << LangString["SIZE"] << L": " << SizeToString (volume.Size) << L'\n';
 			prop << LangString["TYPE"] << L": " << VolumeTypeToString (volume.Type, volume.Protection) << L'\n';
 
@@ -877,6 +885,9 @@ namespace VeraCrypt
 		bool protectedVolumeMounted = false;
 		bool legacyVolumeMounted = false;
 		bool vulnerableVolumeMounted = false;
+#ifdef VC_MACOSX_FSKIT
+		bool deviceAccessDenied = false;
+#endif
 
 		foreach_ref (const HostDevice &device, devices)
 		{
@@ -928,10 +939,22 @@ namespace VeraCrypt
 			catch (MissingVolumeData&) { }
 			catch (PasswordException&) { }
 			catch (VolumeAlreadyMounted&) { }
+#ifdef VC_MACOSX_FSKIT
+			catch (SystemException &e)
+			{
+				if (e.GetErrorCode() == EPERM || e.GetErrorCode() == EACCES || e.GetErrorCode() == EROFS)
+					deviceAccessDenied = true;
+			}
+#else
 			catch (SystemException&) { }
+#endif
 			catch (ExecutedProcessFailed&) { }
 		}
 
+#ifdef VC_MACOSX_FSKIT
+		if (deviceAccessDenied && newMountedVolumes.empty())
+			throw_err (LangString["FSKIT_DEVICE_ACCESS"]);
+#endif
 		if (newMountedVolumes.empty())
 		{
 			ShowWarning (LangString [options.Keyfiles && !options.Keyfiles->empty() ? "PASSWORD_OR_KEYFILE_WRONG_AUTOMOUNT" : "PASSWORD_WRONG_AUTOMOUNT"]);
@@ -970,7 +993,7 @@ namespace VeraCrypt
 			shared_ptr <VolumeInfo> mountedVolume = Core->GetMountedVolume (favorite.Path);
 			if (mountedVolume)
 			{
-				if (mountedVolume->MountPoint != favorite.MountPoint)
+				if (!favorite.Automatic && mountedVolume->MountPoint != favorite.MountPoint)
 					ShowInfo (StringFormatter (LangString["VOLUME_ALREADY_MOUNTED"], wstring (favorite.Path)));
 				continue;
 			}
@@ -979,6 +1002,10 @@ namespace VeraCrypt
 			// separately by the temporary cache in the application-side core proxy.
 			MountOptions favoriteOptions (batchOptions);
 			favorite.ToMountOptions (favoriteOptions);
+#ifdef VC_MACOSX_FSKIT
+			if (!ResolveFavoriteMountPoint (favoriteOptions))
+				break;
+#endif
 
 			bool mountPerformed = false;
 			if (Preferences.NonInteractive)
@@ -1014,6 +1041,13 @@ namespace VeraCrypt
 						break;
 					newMountedVolumes.push_back (volume);
 				}
+#ifdef VC_MACOSX_FSKIT
+				// The original worker may still be publishing its image. Preserve
+				// the diagnostic instead of starting another interactive mount.
+				catch (VolumeDiscoveryFailed &) { throw; }
+				catch (MountServiceCleanupFailed &) { throw; }
+				catch (DismountServiceCleanupFailed &) { throw; }
+#endif
 				catch (...)
 				{
 					CloseSecurityTokenSessionsAfterMountScope closeTokenSessionsScope (Preferences.CloseSecurityTokenSessionsAfterMount);
@@ -1500,7 +1534,12 @@ const FileManager fileManagers[] = {
 					{
 						if (!message.IsEmpty())
 							message += L'\n';
-						message += StringFormatter (LangString["LINUX_VOL_MOUNTED"], wstring (volume.Path));
+#ifdef VC_MACOSX_FSKIT
+						if (volume.MountPoint.IsEmpty())
+							message += StringFormatter (LangString["FSKIT_ATTACHED_ONLY"], wstring (volume.Path));
+						else
+#endif
+							message += StringFormatter (LangString["LINUX_VOL_MOUNTED"], wstring (volume.Path));
 					}
 					ShowInfo (message);
 				}
@@ -1694,9 +1733,14 @@ const FileManager fileManagers[] = {
 					" algorithms, they must be separated by a dash. For example: AES-Twofish.\n"
 					"\n"
 					"--filesystem=TYPE\n"
+#ifdef VC_MACOSX_FSKIT
+					" macOS automatically detects the filesystem when mounting. Omit this option\n"
+					" or use 'auto'. For creation, select FAT, HFS+, exFAT or APFS.\n"
+#else
 					" Filesystem type to mount. The TYPE argument is passed to mount(8) command\n"
 					" with option -t. Default type is 'auto'. When creating a new volume, this\n"
 					" option specifies the filesystem to be created on the new volume.\n"
+#endif
 					" Filesystem type 'none' disables mounting or creating a filesystem.\n"
 #ifdef TC_OPENBSD
 					" On OpenBSD, filesystem type 'FFS' creates a native FFS volume and\n"

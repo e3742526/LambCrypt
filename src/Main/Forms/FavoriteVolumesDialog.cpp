@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -45,6 +46,10 @@ namespace VeraCrypt
 		{
 			fields[ColumnVolumePath] = favorite->Path;
 			fields[ColumnMountPoint] = favorite->MountPoint;
+#ifdef VC_MACOSX_FSKIT
+			if (favorite->MountPoint.IsEmpty())
+				fields[ColumnMountPoint] = favorite->Automatic ? _("Automatic") : _("Attach only");
+#endif
 			Gui->AppendToListCtrl (FavoritesListCtrl, fields, -1, favorite.get());
 
 			if (++itemCount > Favorites.size() - newItemCount)

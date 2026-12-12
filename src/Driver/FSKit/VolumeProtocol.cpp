@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include "Platform/Unix/OperationDeadline.h"
 #include <fcntl.h>
 #include <limits>
 #include <poll.h>
@@ -202,7 +203,7 @@ namespace VeraCrypt
 		{
 			// Use one deadline for both requests so discovery can retain an older
 			// snapshot when a worker cannot confirm the current counters.
-			const auto deadline = SocketClock::now() + std::chrono::seconds (1);
+			const auto deadline = OperationDeadline::Limit (SocketClock::now() + std::chrono::seconds (1));
 			std::array <uint8, 16> identifier = {};
 			return ReadWorkerControl (endpoint, identifier, deadline);
 		}
@@ -211,7 +212,7 @@ namespace VeraCrypt
 		{
 			// Keep the original generation bound through the flush even if the
 			// socket is replaced after reading its control record.
-			const auto deadline = SocketClock::now() + WorkerSocketTimeout;
+			const auto deadline = OperationDeadline::Limit (SocketClock::now() + WorkerSocketTimeout);
 			std::array <uint8, 16> identifier = {};
 			const auto current = ReadWorkerControl (endpoint, identifier, deadline);
 			if (current->SerialInstanceNumber != volume.SerialInstanceNumber || current->SlotNumber != volume.SlotNumber

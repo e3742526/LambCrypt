@@ -43,6 +43,15 @@ namespace VeraCrypt
 #endif
 		int32 MountId[2];
 #endif
+#ifdef TC_LINUX
+		bool IsLinuxAuxiliaryMountCandidate (const string &prefix) const
+		{
+			const string name = MountPoint.ToBaseName();
+			return name.compare (0, prefix.size(), prefix) == 0
+				&& (Type == "fuse.veracrypt" || Type == "fuse.lambcrypt"
+					|| (Type == "fuse" && (string (Device) == "veracrypt" || string (Device) == "lambcrypt")));
+		}
+#endif
 		DevicePath Device;
 		DirectoryPath MountPoint;
 		string Type;

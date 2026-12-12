@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 #include <uuid/uuid.h>
 #include "CoreMacOSX.h"
+#include "Platform/Unix/OperationDeadline.h"
 #include "Driver/Fuse/FuseService.h"
 #ifdef VC_MACOSX_FSKIT
 #include "FatBootSector.h"
@@ -613,7 +614,12 @@ namespace VeraCrypt
 			{
 				if (t > 10)
 					throw;
+#ifdef VC_MACOSX_FSKIT
+				if (OperationDeadline::Expired()) throw;
+				Thread::Sleep (OperationDeadline::LimitSleep (200));
+#else
 				Thread::Sleep (200);
+#endif
 			}
 		}
 #endif
@@ -1061,8 +1067,8 @@ exit "$status"
 			args.push_back ("-mount");
 			args.push_back ("required");
 
-			// Let the system specify mount point except when the user specified a non-default one
-			if (string (*options.MountPoint).find (GetDefaultMountPointPrefix()) != 0)
+			// An explicit folder can start with the generated name prefix too.
+			if (!useDefaultMountPoint)
 			{
 				args.push_back ("-mountpoint");
 				args.push_back (*options.MountPoint);

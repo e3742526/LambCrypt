@@ -42,6 +42,7 @@
 #include <spawn.h>
 #include <crt_externs.h>
 #include <libproc.h>
+#include "OperationDeadline.h"
 #endif
 
 namespace VeraCrypt
@@ -119,7 +120,9 @@ namespace VeraCrypt
 				throw TimeOut (SRC_POS, StringConverter::ToWide (processName));
 		}
 
-		const auto deadline = chrono::steady_clock::now() + chrono::milliseconds (timeOut);
+		const auto deadline = OperationDeadline::Limit (chrono::steady_clock::now() + chrono::milliseconds (timeOut));
+		if (OperationDeadline::Expired())
+			throw TimeOut (SRC_POS, StringConverter::ToWide (processName));
 		int descriptors[4] = { -1, -1, -1, -1 };
 		finally_do_arg (int *, descriptors, { for (int i = 0; i < 4; ++i) if (finally_arg[i] != -1) close (finally_arg[i]); });
 		throw_sys_if (pipe (descriptors) != 0);
