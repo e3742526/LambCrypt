@@ -665,9 +665,10 @@ namespace VeraCrypt
 		{
 			// One inventory per enumeration, regardless of the volume count.
 			const string inventory = GetDiskImageInventory();
+			const MountedFilesystemList mounts = GetMountedFilesystems (DevicePath());
 			foreach (shared_ptr <VolumeInfo> volume, volumes)
 			{
-				try { UpdateMountedVolumeInfo (volume, inventory); }
+				try { UpdateMountedVolumeInfo (volume, inventory, &mounts); }
 				catch (exception &e) { SystemLog::WriteException (e); }
 			}
 		}
@@ -685,7 +686,8 @@ namespace VeraCrypt
 		}
 	}
 
-	void CoreMacOSX::UpdateMountedVolumeInfo (shared_ptr <VolumeInfo> volume, const string &inventory) const
+	void CoreMacOSX::UpdateMountedVolumeInfo (shared_ptr <VolumeInfo> volume, const string &inventory,
+		const MountedFilesystemList *mounts) const
 	{
 		ClearDiskImageInfo (volume);
 		if (volume->AuxMountPoint.IsEmpty()) throw ParameterIncorrect (SRC_POS);
@@ -703,13 +705,41 @@ namespace VeraCrypt
 			volume->Discovery = VolumeInfo::ImageAbsent;
 			return;
 		}
+		// Disk Images can retain a folder after eject. Only publish a folder
+		// which the kernel still associates with this exact filesystem device.
+		// Detach obtains fresh ownership evidence separately from this snapshot.
+		if (mounts)
+		{
+			const MountedFilesystem *current = nullptr;
+			for (const auto &entry : *mounts)
+			{
+				if (entry->Device != device)
+					continue;
+				if (current || entry->MountPoint.IsEmpty())
+					return;
+				current = entry.get();
+			}
+			if (!mountPoint.IsEmpty())
+			{
+				if (!current || (current->MountPoint != mountPoint
+					&& CanonicalizeDiskImagePath (current->MountPoint) != CanonicalizeDiskImagePath (mountPoint)))
+					return;
+				mountPoint = current->MountPoint;
+			}
+			else if (current)
+			{
+				if (layout.IsApfs)
+					return;
+				mountPoint = current->MountPoint;
+			}
+		}
 		volume->VirtualDevice = device;
 #ifdef VC_MACOSX_FSKIT
 		volume->DiskImageDevice = layout.IsApfs ? layout.WholeDevice : device;
 #endif
 		volume->MountPoint = mountPoint;
 		volume->Discovery = VolumeInfo::ImageAttached;
-		if (volume->MountPoint.IsEmpty() && !layout.IsApfs)
+		if (!mounts && volume->MountPoint.IsEmpty() && !layout.IsApfs)
 		{
 			try
 			{

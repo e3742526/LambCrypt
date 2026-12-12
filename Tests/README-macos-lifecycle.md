@@ -35,9 +35,12 @@ python3 -B Tests/test_macos_gui_lifecycle_preflight.py
 ```
 
 The reliability harness checks the wx command parser, format and teardown
-outcomes, XML and favorite recovery, mount identity, device access and
-partial Linux control inventories. The preflight fixtures exercise the
-updater and activation guards without installing an app.
+outcomes, XML and favorite recovery, mount identity, device access,
+combined device and favorite commands and partial Linux inventories.
+Discovery also checks stale mount folders against simulated kernel records.
+The cleanup fixture combines an unreadable control and a dismount failure.
+The preflight fixtures exercise the updater and activation guards without
+installing an app.
 
 The password-cache check exercises concurrent reads, stores, and wipes under
 ThreadSanitizer. It then opens a disposable VeraCrypt fixture using a password
@@ -336,6 +339,8 @@ On both the writable mount and the read-only remount, the trial asks the
 kernel for the running extension's executable path. It must match the
 extension in the canonical app. Missing or conflicting paths fail the trial.
 Use `--keep-artifacts` to retain each pass's `*-extension.txt` record.
+The lifecycle trial requires Python assertions. Run without `-O` or
+`-OO` and unset `PYTHONOPTIMIZE` when invoking the script directly.
 
 ```sh
 VC_FSKIT_CLI=/Applications/LambCrypt-FSKit.app/Contents/MacOS/LambCrypt-FSKit

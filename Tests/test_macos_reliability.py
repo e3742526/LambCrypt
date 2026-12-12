@@ -152,6 +152,7 @@ void CheckMountResult() {
     next->MountPoint = DirectoryPath("/here");
     assert(ConfirmFSKitMount(v, disk, false, refresh));
     assert(v->MountPoint == DirectoryPath("/here"));
+    assert(!ConfirmFSKitMount(v, disk, true, refresh));
     assert(mkdir("custom", 0700) == 0 && symlink("custom", "link") == 0);
     assert(SameMountDirectory(DirectoryPath("custom"), DirectoryPath("link")));
     assert(!SameMountDirectory(DirectoryPath("custom"), DirectoryPath(".")));
@@ -194,6 +195,74 @@ void Check() {
     path.device = false;
     assert(!mount.RequiresElevation() && calls == 3);
     cout << "PASS: device access modes, permission change, dismount and file routing\n";
+}
+}
+namespace BatchTest {
+struct FSKitDeviceAccessDenied {};
+struct CommandId { enum Enum { AutoMountDevices, AutoMountFavorites, AutoMountDevicesFavorites, MountVolume }; };
+struct Command { CommandId::Enum ArgCommand; MountOptions ArgMountOptions; };
+struct MissingArgument { explicit MissingArgument(const string &) {} };
+struct Application { static void SetExitCode(int) { assert(false); } };
+static struct { wxString operator[](const char *key) const { return key; } } LangString;
+static wxString StringFormatter(const wxString &key, const wstring &) { return key; }
+struct UserInterface {
+    struct { bool NonInteractive = true; bool Verbose = true; bool OpenExplorerWindowAfterMount = true; } Preferences;
+    struct MountCore {
+        int lookups = 0;
+        shared_ptr<VolumeInfo> GetMountedVolume(const VolumePath &) { ++lookups; return {}; }
+        shared_ptr<VolumeInfo> MountVolume(MountOptions &) { return make_shared<VolumeInfo>(); }
+    } client;
+    MountCore *Core = &client;
+    shared_ptr<VolumeInfo> MountVolume(MountOptions &options) { return Core->MountVolume(options); }
+    void OpenExplorerWindow(const DirectoryPath &) { assert(false); }
+    int devices = 0, favorites = 0, reports = 0;
+    bool denied = true;
+    bool favoriteFailure = false, warned = false;
+    void ShowWarning(const char *) { warned = true; }
+    void ShowInfo(const wxString &) { ++reports; }
+    VolumeInfoList MountAllDeviceHostedVolumes(MountOptions &) {
+        ++devices;
+        if (denied) throw FSKitDeviceAccessDenied();
+        return {make_shared<VolumeInfo>()};
+    }
+    VolumeInfoList MountAllFavoriteVolumes(MountOptions &) {
+        ++favorites;
+        if (favoriteFailure) throw runtime_error("favorite failed");
+        return {make_shared<VolumeInfo>()};
+    }
+    bool Run(Command &cmdLine) {
+        {
+""" + section("Main/UserInterface.cpp", "VolumeInfoList mountedVolumes;", "case CommandId::BackupHeaders:") + r"""
+    }
+};
+void Check() {
+    for (auto mode : {CommandId::AutoMountDevices, CommandId::AutoMountFavorites, CommandId::AutoMountDevicesFavorites}) {
+        for (bool denied : {true, false}) {
+            Command cmd;
+            cmd.ArgCommand = mode;
+            UserInterface ui;
+            ui.denied = denied;
+            bool failed = false;
+            try { assert(ui.Run(cmd)); } catch (const FSKitDeviceAccessDenied &) { failed = true; }
+            assert(failed == (denied && mode != CommandId::AutoMountFavorites));
+            assert(ui.devices == (mode != CommandId::AutoMountFavorites));
+            assert(ui.favorites == (mode != CommandId::AutoMountDevices));
+            assert(ui.reports == (!failed || mode == CommandId::AutoMountDevicesFavorites));
+        }
+    }
+    Command cmd;
+    cmd.ArgCommand = CommandId::AutoMountDevicesFavorites;
+    UserInterface both;
+    both.favoriteFailure = true;
+    try { both.Run(cmd); assert(false); } catch (const runtime_error &) {}
+    assert(both.warned && both.devices == 1 && both.favorites == 1);
+    cmd.ArgCommand = CommandId::MountVolume;
+    UserInterface missing;
+    try { missing.Run(cmd); assert(false); } catch (const MissingArgument &) {}
+    assert(missing.client.lookups == 0);
+    cmd.ArgMountOptions.Path = make_shared<VolumePath>("/test");
+    assert(missing.Run(cmd) && missing.client.lookups == 1);
+    cout << "PASS: denied device scan preserves favorites, verbose success and failure status\n";
 }
 }
 struct LinuxMount {
@@ -333,6 +402,7 @@ int main() {
     VeraCrypt::FolderTest::Check();
     VeraCrypt::CheckMountResult();
     VeraCrypt::DeviceTest::Check();
+    VeraCrypt::BatchTest::Check();
     VeraCrypt::LinuxDiscovery::Check();
 }
 """

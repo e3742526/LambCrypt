@@ -300,7 +300,8 @@ def update(args, state):
         raise RuntimeError("Installation is preserved. PlugInKit did not list exactly one canonical extension.")
     print("Registration and enablement verified for the canonical extension.", flush=True)
     if args.smoke:
-        env = dict(os.environ, LAMBCRYPT_LICENSE_ACCEPTED="1")
+        # The lifecycle script uses assertions for the payload and cleanup checks.
+        env = dict(os.environ, LAMBCRYPT_LICENSE_ACCEPTED="1", PYTHONOPTIMIZE="0")
         try:
             subprocess.run([sys.executable, "-B", ROOT / "Tests/test_macos_gui_lifecycle.py",
                             "--isolated-host", "--fskit-routed-fat", "12", "--binary", APP / BINARY],

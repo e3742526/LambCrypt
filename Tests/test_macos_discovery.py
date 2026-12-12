@@ -297,6 +297,7 @@ static string KernelMountDevice;
 static int KernelMediaFd = -1;
 static bool KernelMediaOpenDenied;
 static bool ReportKernelMount, KernelMountReadOnly, KernelMountIsFSKit;
+static string ListedFolder = "/Volumes/unit";
 
 static int OpenMountParent(const string &mountPoint) {
     const auto parent = mountPoint.substr(0, mountPoint.rfind('/'));
@@ -473,7 +474,7 @@ namespace FSKit {
 }
 static void CountGlobalSync() { ++GlobalSyncCalls; }
 using VolumeInfoList = std::list<std::shared_ptr<VolumeInfo>>;
-struct MountedFilesystem { DirectoryPath MountPoint; string Type; uint32_t Flags, ExtendedFlags; };
+struct MountedFilesystem { DevicePath Device; DirectoryPath MountPoint; string Type; uint32_t Flags, ExtendedFlags; };
 using MountedFilesystemList = std::list<std::shared_ptr<MountedFilesystem>>;
 class CoreMacOSX {
 public:
@@ -484,11 +485,13 @@ public:
     }
     void UpdateMountedVolumesInfo(VolumeInfoList &) const;
     void UpdateMountedVolumeInfo(std::shared_ptr<VolumeInfo>) const;
-    void UpdateMountedVolumeInfo(std::shared_ptr<VolumeInfo>, const std::string &) const;
+    void UpdateMountedVolumeInfo(std::shared_ptr<VolumeInfo>, const std::string &, const MountedFilesystemList * = nullptr) const;
     MountedFilesystemList GetMountedFilesystems(const DevicePath &dev, const DirectoryPath &path = {}) const {
-        if (!ReportKernelMount || dev.IsEmpty() || dev != KernelMountDevice) return {};
+        if (!ReportKernelMount || (!dev.IsEmpty() && dev != KernelMountDevice)
+            || (dev.IsEmpty() && !path.IsEmpty() && path != ListedFolder)) return {};
         auto mount = make_shared<MountedFilesystem>();
-        mount->MountPoint = path;
+        mount->Device = KernelMountDevice;
+        mount->MountPoint = dev.IsEmpty() ? DirectoryPath(ListedFolder) : path;
         mount->Type = "msdos";
         mount->Flags = KernelMountReadOnly ? MNT_RDONLY : 0;
         mount->ExtendedFlags = KernelMountIsFSKit ? MNT_EXT_FSKIT : 0;
@@ -1663,6 +1666,8 @@ int main(int argc, char **argv) {
         VolumeInfoList volumes;
         for(int i=0;i<3;++i) { auto volume=std::make_shared<VolumeInfo>(); volume->AuxMountPoint=image.substr(0,image.rfind('/')); volumes.push_back(volume); }
         CoreMacOSX core;
+        KernelMountDevice = "/dev/disk42";
+        ReportKernelMount = true;
         Queries=0; Inventory=Read(root+"/exact"); core.UpdateMountedVolumesInfo(volumes);
         Require(Queries==1, "more than one inventory per enumeration");
         for(auto volume:volumes)Require(volume->Discovery==VolumeInfo::ImageAttached, "attached status");
@@ -1677,6 +1682,33 @@ int main(int argc, char **argv) {
         for(auto volume:volumes)Require(volume->Discovery==VolumeInfo::ImageAbsent, "absent status");
         Inventory=Read(root+"/exact"); core.UpdateMountedVolumeInfo(volumes.front());
         Require(Queries==5 && volumes.front()->VirtualDevice=="/dev/disk42", "destructive lookup reused display snapshot");
+        ReportKernelMount = false;
+        core.UpdateMountedVolumesInfo(volumes);
+        for (const auto &volume : volumes)
+            Require(volume->Discovery == VolumeInfo::DiscoveryUnknown && volume->MountPoint.empty(),
+                    "an unmounted Disk Images path remained available to Finder");
+        ReportKernelMount = true;
+        KernelMountDevice = "/dev/disk43";
+        core.UpdateMountedVolumesInfo(volumes);
+        Require(volumes.front()->Discovery == VolumeInfo::DiscoveryUnknown,
+                "a reused folder established the wrong disk identity");
+        Inventory = Read(root + "/reattached");
+        core.UpdateMountedVolumesInfo(volumes);
+        Require(volumes.front()->Discovery == VolumeInfo::ImageAttached
+                && volumes.front()->MountPoint == ListedFolder, "kernel-only FAT folder was not discovered");
+        ReportKernelMount = false;
+        core.UpdateMountedVolumesInfo(volumes);
+        Require(volumes.front()->Discovery == VolumeInfo::ImageAttached
+                && volumes.front()->MountPoint.empty(), "a true attach-only volume acquired a stale folder");
+        ReportKernelMount = true;
+        Inventory = Read(root + "/apfs");
+        ListedFolder = "/Volumes/unit-apfs";
+        KernelMountDevice = "/dev/disk106s12";
+        core.UpdateMountedVolumesInfo(volumes);
+        Require(volumes.front()->Discovery == VolumeInfo::ImageAttached
+                && volumes.front()->DiskImageDevice == "/dev/disk84"
+                && volumes.front()->MountPoint == ListedFolder, "APFS child must match the mount, not its parent");
+        ReportKernelMount = false;
         std::cout << "PASS: exact and alias matches, conflicting and incomplete inventories, batch queries, and fresh lookup\n";
         Inventory = Read(root + "/exact");
         CheckDismount(core, image, root);

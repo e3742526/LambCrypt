@@ -2,6 +2,8 @@
 
 12 December 2026, 14:59 EST · Codex · VeraCrypt workspace on main at `6e6650dc`
 
+The [follow-up audit](2026-12-12-reliability-follow-up.md) covers the committed patch at `0e4114ce` and subsequent fixes. The results below describe the initial repair session.
+
 The [original review](../../MACOS-RELIABILITY-REVIEW-2026-12-12.md) supplies 12 findings. Its untracked file was the only initial change. This log records local repairs without installation, live media, signing, system changes or commits. The source traces and acceptance cases in that report apply to the same revision. They substitute for reproducing destructive or machine-specific operations.
 
 ## Plan and baseline

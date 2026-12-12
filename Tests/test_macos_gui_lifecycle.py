@@ -117,6 +117,8 @@ def confirm_closed(mounts, root, volume, active, fskit):
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("The lifecycle trial requires Python assertions. Remove -O and unset PYTHONOPTIMIZE.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--release-binary", type=Path,
