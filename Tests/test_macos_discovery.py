@@ -51,6 +51,10 @@ def main():
             "apfs-raw-slice": [{"dev-entry": "/dev/disk84s1"}, apfs_volume, apfs_container],
             "apfs-unmounted": [unmounted, *apfs[1:]],
             "apfs-unmounted-multiple": [apfs_second, *apfs[1:], unmounted],
+            "apfs-unmounted-containers": [apfs_second, *apfs[1:], unmounted, {**apfs_part, "dev-entry": "/dev/disk84s10"},
+                                          {**apfs_container, "dev-entry": "/dev/disk107"},
+                                          {"dev-entry": "/dev/disk107s1", "content-hint": apfs_volume["content-hint"]}],
+            "apfs-missing-container": [apfs_second, *apfs[1:], unmounted, {**apfs_part, "dev-entry": "/dev/disk84s10"}],
             "apfs-unmounted-raw": [apfs_container, unmounted, raw_apfs_parent],
             "apfs-malformed": [unmounted, *apfs[1:], {"mount-point": "/Volumes/unknown"}],
             "apfs-bad-folder": [{**unmounted, "mount-point": 42}, *apfs[1:]],
@@ -58,6 +62,7 @@ def main():
             "apfs-partial": [apfs_parent, apfs_part, apfs_container],
             "apfs-orphan": [apfs_volume, apfs_container],
             "exfat": [{"dev-entry": "/dev/disk68", "content-hint": "ExFAT", "mount-point": "/Volumes/unit-exfat"}],
+            "hfs-unmounted": [apfs_parent, {"dev-entry": "/dev/disk84s1", "content-hint": "Apple_HFS"}],
         }
         cases = {
             "exact": {"images": [exact]},
@@ -303,7 +308,7 @@ static int AttachOptionFailures;
 static list<uint64> MediaReads;
 static string KernelMountFailure;
 static list<string> KernelMountArguments;
-static string KernelMountDevice;
+static string KernelMountDevice, KernelSnapshotDevice;
 static int KernelMediaFd = -1;
 static bool KernelMediaOpenDenied;
 static bool ReportKernelMount, KernelMountReadOnly, KernelMountIsFSKit;
@@ -505,7 +510,11 @@ public:
         mount->Type = "msdos";
         mount->Flags = KernelMountReadOnly ? MNT_RDONLY : 0;
         mount->ExtendedFlags = KernelMountIsFSKit ? MNT_EXT_FSKIT : 0;
-        return {mount};
+        if (!dev.IsEmpty() || KernelSnapshotDevice.empty()) return {mount};
+        auto snapshot = make_shared<MountedFilesystem>(*mount);
+        snapshot->Device = KernelSnapshotDevice;
+        snapshot->MountPoint = DirectoryPath("/Volumes/unit-snapshot");
+        return {snapshot, mount};
     }
     void ValidateMountPoint(const DirectoryPath &) const {}
     string GetDefaultMountPointPrefix() const { return "/Volumes/Untitled"; }
@@ -911,7 +920,13 @@ static void CheckLateWorkerPublication(const string &root) {
     Require(PendingRecords == 2 && PendingRemovals == 2 && ExitChecks == 3
             && access(marker.c_str(), F_OK) == -1 && errno == ENOENT,
             "worker lost a failed marker transition instead of retrying it");
-    CreateFailures = RemoveFailures = 0;
+    // Every attempt before exit fails, so only the exit path can clear it.
+    CreateFailures = 0;
+    RemoveFailures = 3;
+    Simulate(3, false, false, 0, 0, {0, 1, 0});
+    Require(PendingRemovals == 4 && access(marker.c_str(), F_OK) == -1 && errno == ENOENT,
+            "worker exited without a final attempt to remove its marker");
+    RemoveFailures = 0;
     int existing = open(marker.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
     Require(existing >= 0, "cannot create pending marker fixture");
     close(existing);
@@ -1750,6 +1765,11 @@ int main(int argc, char **argv) {
         Require(volumes.front()->Discovery == VolumeInfo::ImageAttached
                 && volumes.front()->DiskImageDevice == "/dev/disk84"
                 && volumes.front()->MountPoint == ListedFolder, "APFS child must match the mount, not its parent");
+        KernelSnapshotDevice = "com.apple.snapshot@/dev/disk106s12";
+        core.UpdateMountedVolumesInfo(volumes);
+        Require(volumes.front()->Discovery == VolumeInfo::ImageAttached && volumes.front()->MountPoint == ListedFolder,
+                "a mounted snapshot hid its APFS volume");
+        KernelSnapshotDevice.clear();
         // Check discovery and the actual mount-success predicate together.
         // The synthetic kernel mount survives a missing Disk Images folder.
         auto checkAttachOnly = [&](const string &name, bool expected) {
@@ -1770,11 +1790,26 @@ int main(int argc, char **argv) {
         KernelMountDevice = "/dev/disk106s21";
         checkAttachOnly("apfs-unmounted-multiple", false);
         checkAttachOnly("apfs-unmounted", false);
+        KernelMountDevice = "/dev/disk107s2";
+        checkAttachOnly("apfs-unmounted-containers", false);
+        // Snapshot mounts add a suffix or a name to the volume's device.
+        for (const auto *device : {"/dev/disk106s12s1", "com.apple.snapshot@/dev/disk106s12"}) {
+            KernelMountDevice = device;
+            checkAttachOnly("apfs-unmounted", false);
+            checkAttachOnly("hfs-unmounted", true);
+        }
+        KernelMountDevice = "/dev/disk84s1";
+        checkAttachOnly("hfs-unmounted", false);
+        for (const auto *device : {"/dev/disk840s1", "//user@host/dev/disk84"}) {
+            KernelMountDevice = device;
+            checkAttachOnly("hfs-unmounted", true);
+        }
         KernelMountDevice = "/dev/disk1060s12";
-        for (const auto *name : {"apfs-unmounted", "apfs-unmounted-multiple", "apfs-unmounted-raw"})
+        for (const auto *name : {"apfs-unmounted", "apfs-unmounted-multiple", "apfs-unmounted-raw", "apfs-unmounted-containers"})
             checkAttachOnly(name, true);
         ReportKernelMount = false;
-        for (const auto *name : {"apfs-multiple", "apfs-raw-multiple", "apfs-partial", "apfs-malformed", "apfs-bad-folder"})
+        for (const auto *name : {"apfs-multiple", "apfs-raw-multiple", "apfs-partial", "apfs-malformed", "apfs-bad-folder",
+                                  "apfs-missing-container"})
             checkAttachOnly(name, false);
         std::cout << "PASS: exact and alias matches, conflicting and incomplete inventories, batch queries, and fresh lookup\n";
         Inventory = Read(root + "/exact");

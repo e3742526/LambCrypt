@@ -217,11 +217,11 @@ namespace VeraCrypt
 			layout->Complete = (rawApfs || apfsStores == 1) && apfsContainers == 1 && apfsVolumes == 1;
 			layout->Unsupported = apfsStores > 1 || apfsContainers > 1 || apfsVolumes > 1
 				|| mountedFilesystems > 1 || (mountedFilesystems == 1 && mountedDevice != apfsVolume);
-			// A multi-volume image may be inspected without mounting it. A
-			// missing child or a mounted unsupported layout cannot establish
-			// that state, even when the whole disk is known for detach.
+			// An image with several volumes or containers may be inspected without
+			// mounting it. A missing child or a mounted unsupported layout cannot
+			// establish that state, even when the whole disk is known for detach.
 			layout->MountStateKnown = !malformedMount && layout->Devices.size() == static_cast <size_t> (count)
-				&& (rawApfs || apfsStores == 1) && apfsContainers == 1 && apfsVolumes > 0
+				&& apfsContainers == (rawApfs ? 1 : apfsStores) && apfsContainers > 0 && apfsVolumes >= apfsContainers
 				&& (!layout->Unsupported || mountedFilesystems == 0);
 			if (!layout->Complete || layout->Unsupported || mountedDevice.empty())
 			{
@@ -672,6 +672,17 @@ namespace VeraCrypt
 		volume->Discovery = VolumeInfo::DiscoveryUnknown;
 	}
 
+	// Compare the whole disk, so disk10 never matches disk100. Snapshots mount
+	// as diskNsNsN or name@/dev/diskNsN.
+	static bool IsOnListedDisk (const set <string> &devices, const string &mountSource)
+	{
+		const size_t separator = mountSource.rfind ('@');
+		const string path = separator == string::npos ? mountSource : mountSource.substr (separator + 1);
+		if (path.compare (0, 9, "/dev/disk") != 0)
+			return false;
+		return devices.count (path.substr (0, path.find_first_not_of ("0123456789", 9))) != 0;
+	}
+
 	void CoreMacOSX::UpdateMountedVolumesInfo (VolumeInfoList &volumes) const
 	{
 		foreach (shared_ptr <VolumeInfo> volume, volumes)
@@ -733,15 +744,13 @@ namespace VeraCrypt
 			{
 				if (entry->Device != device)
 				{
-					// A kernel mount can precede its Disk Images child record.
-					// Compare the exact parent disk, so disk10 never matches disk100.
-					if (layout.IsApfs)
-					{
-						const string path = entry->Device;
-						if (IsPlainDiskDevicePath (path) && (layout.Devices.count (path)
-							|| layout.Devices.count (path.substr (0, path.find ('s', 9)))))
-							return;
-					}
+					// A kernel mount can precede its Disk Images child record. With
+					// no reported folder, any mount on these disks contradicts an
+					// unmounted image. A mounted APFS volume may also have snapshots.
+					const string path = entry->Device;
+					if ((mountPoint.IsEmpty() || (layout.IsApfs && IsPlainDiskDevicePath (path)))
+						&& IsOnListedDisk (layout.Devices, path))
+						return;
 					continue;
 				}
 				if (current || entry->MountPoint.IsEmpty())

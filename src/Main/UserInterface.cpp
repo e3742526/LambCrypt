@@ -34,6 +34,7 @@
 #include "Platform/Unix/Process.h"
 #endif
 #include "Platform/SystemInfo.h"
+#include "Platform/SystemLog.h"
 #include "Platform/SystemException.h"
 #include "Common/SecurityToken.h"
 #include "Volume/EncryptionTest.h"
@@ -1032,127 +1033,139 @@ namespace VeraCrypt
 	}
 #endif
 
-	VolumeInfoList UserInterface::MountAllFavoriteVolumes (MountOptions &options)
+	void UserInterface::MountAllFavoriteVolumes (MountOptions &options, VolumeInfoList &newMountedVolumes)
 	{
 		BusyScope busy (this);
 
 		MountOptions batchOptions (options);
 		batchOptions.UseFavoritePasswordCache = Preferences.CachePasswordDuringMultipleMount || CmdLine->ArgCacheFavorites;
 		finally_do ({ FavoritePasswordCache::Clear(); });
-		VolumeInfoList newMountedVolumes;
+		const size_t previouslyMounted = newMountedVolumes.size();
 #ifdef VC_MACOSX_FSKIT
 		wxString incomplete;
+		try
 #endif
-		foreach_ref (const FavoriteVolume &favorite, FavoriteVolume::LoadList())
 		{
-#ifdef VC_MACOSX_FSKIT
-			// A retained worker is not proof that the requested filesystem
-			// is available. Never start a second mount for an uncertain row.
-			MountOptions favoriteOptions (batchOptions);
-			favorite.ToMountOptions (favoriteOptions);
-			try
+			foreach_ref (const FavoriteVolume &favorite, FavoriteVolume::LoadList())
 			{
-				auto current = Core->GetMountedVolume (favorite.Path);
-				if (current)
+#ifdef VC_MACOSX_FSKIT
+				// A retained worker is not proof that the requested filesystem
+				// is available. Never start a second mount for an uncertain row.
+				MountOptions favoriteOptions (batchOptions);
+				favorite.ToMountOptions (favoriteOptions);
+				try
 				{
-					if (!FavoriteMountSatisfied (favoriteOptions, *current))
-						incomplete << L'\n' << wstring (favorite.Path);
+					auto current = Core->GetMountedVolume (favorite.Path);
+					if (current)
+					{
+						if (!FavoriteMountSatisfied (favoriteOptions, *current))
+							incomplete << L'\n' << wstring (favorite.Path);
+						continue;
+					}
+				}
+				catch (const VolumeDiscoveryFailed &error)
+				{
+					SystemLog::WriteException (error);
+					incomplete << L'\n' << wstring (favorite.Path);
 					continue;
 				}
-			}
-			catch (const VolumeDiscoveryFailed &)
-			{
-				incomplete << L'\n' << wstring (favorite.Path);
-				continue;
-			}
-			if (!ResolveFavoriteMountPoint (favoriteOptions))
-				break;
+				if (!ResolveFavoriteMountPoint (favoriteOptions))
+					break;
 #else
-			shared_ptr <VolumeInfo> mountedVolume = Core->GetMountedVolume (favorite.Path);
-			if (mountedVolume)
-			{
-				if (!favorite.Automatic && mountedVolume->MountPoint != favorite.MountPoint)
-					ShowInfo (StringFormatter (LangString["VOLUME_ALREADY_MOUNTED"], wstring (favorite.Path)));
-				continue;
-			}
+				shared_ptr <VolumeInfo> mountedVolume = Core->GetMountedVolume (favorite.Path);
+				if (mountedVolume)
+				{
+					if (!favorite.Automatic && mountedVolume->MountPoint != favorite.MountPoint)
+						ShowInfo (StringFormatter (LangString["VOLUME_ALREADY_MOUNTED"], wstring (favorite.Path)));
+					continue;
+				}
 
-			// Keep mount options independent. Authorized credential reuse is handled
-			// separately by the temporary cache in the application-side core proxy.
-			MountOptions favoriteOptions (batchOptions);
-			favorite.ToMountOptions (favoriteOptions);
+				// Keep mount options independent. Authorized credential reuse is handled
+				// separately by the temporary cache in the application-side core proxy.
+				MountOptions favoriteOptions (batchOptions);
+				favorite.ToMountOptions (favoriteOptions);
 #endif
 
-			bool mountPerformed = false;
-			if (Preferences.NonInteractive)
-			{
-				BusyScope busy (this);
-				newMountedVolumes.push_back (Core->MountVolume (favoriteOptions));
-				mountPerformed = true;
-			}
-			else
-			{
-				try
+				bool mountPerformed = false;
+				if (Preferences.NonInteractive)
 				{
 					BusyScope busy (this);
 					newMountedVolumes.push_back (Core->MountVolume (favoriteOptions));
 					mountPerformed = true;
 				}
-				catch (PasswordException &e)
+				else
 				{
-					CloseSecurityTokenSessionsAfterMountScope closeTokenSessionsScope (Preferences.CloseSecurityTokenSessionsAfterMount);
+					try
+					{
+						BusyScope busy (this);
+						newMountedVolumes.push_back (Core->MountVolume (favoriteOptions));
+						mountPerformed = true;
+					}
+					catch (PasswordException &e)
+					{
+						CloseSecurityTokenSessionsAfterMountScope closeTokenSessionsScope (Preferences.CloseSecurityTokenSessionsAfterMount);
 
-					// A protection failure accepted the outer credentials. Preserve that
-					// state for UI recovery; otherwise skip the failed cache sweep.
-					bool protectionError = dynamic_cast <ProtectionPasswordIncorrect *> (&e)
-						|| dynamic_cast <ProtectionPasswordKeyfilesIncorrect *> (&e);
-					// Do not add default outer keyfiles to credentials already accepted.
-					if (protectionError && !favoriteOptions.Keyfiles)
-						favoriteOptions.Keyfiles = make_shared <KeyfileList>();
-					shared_ptr <VolumeInfo> volume = protectionError
-						? MountVolumeWithProtectionRecovery (favoriteOptions, e)
-						: MountVolume (favoriteOptions, false);
+						// A protection failure accepted the outer credentials. Preserve that
+						// state for UI recovery; otherwise skip the failed cache sweep.
+						bool protectionError = dynamic_cast <ProtectionPasswordIncorrect *> (&e)
+							|| dynamic_cast <ProtectionPasswordKeyfilesIncorrect *> (&e);
+						// Do not add default outer keyfiles to credentials already accepted.
+						if (protectionError && !favoriteOptions.Keyfiles)
+							favoriteOptions.Keyfiles = make_shared <KeyfileList>();
+						shared_ptr <VolumeInfo> volume = protectionError
+							? MountVolumeWithProtectionRecovery (favoriteOptions, e)
+							: MountVolume (favoriteOptions, false);
 
-					if (!volume)
-						break;
-					newMountedVolumes.push_back (volume);
-				}
+						if (!volume)
+							break;
+						newMountedVolumes.push_back (volume);
+					}
 #ifdef VC_MACOSX_FSKIT
-				// The original worker may still be publishing its image. Preserve
-				// the diagnostic instead of starting another interactive mount.
-				catch (VolumeDiscoveryFailed &) { throw; }
-				catch (MountServiceCleanupFailed &) { throw; }
-				catch (DismountServiceCleanupFailed &) { throw; }
+					// The original worker may still be publishing its image. Preserve
+					// the diagnostic instead of starting another interactive mount.
+					catch (VolumeDiscoveryFailed &) { throw; }
+					catch (MountServiceCleanupFailed &) { throw; }
+					catch (DismountServiceCleanupFailed &) { throw; }
 #endif
-				catch (...)
-				{
-					CloseSecurityTokenSessionsAfterMountScope closeTokenSessionsScope (Preferences.CloseSecurityTokenSessionsAfterMount);
+					catch (...)
+					{
+						CloseSecurityTokenSessionsAfterMountScope closeTokenSessionsScope (Preferences.CloseSecurityTokenSessionsAfterMount);
 
-					shared_ptr <VolumeInfo> volume = MountVolume (favoriteOptions);
+						shared_ptr <VolumeInfo> volume = MountVolume (favoriteOptions);
 
-					if (!volume)
-						break;
-					newMountedVolumes.push_back (volume);
+						if (!volume)
+							break;
+						newMountedVolumes.push_back (volume);
+					}
 				}
-			}
 			
-			if (mountPerformed)
-			{
-				if (newMountedVolumes.back()->MasterKeyVulnerable)
-					ShowWarning ("ERR_XTS_MASTERKEY_VULNERABLE");
+				if (mountPerformed)
+				{
+					if (newMountedVolumes.back()->MasterKeyVulnerable)
+						ShowWarning ("ERR_XTS_MASTERKEY_VULNERABLE");
 
-				if (newMountedVolumes.back()->Protection == VolumeProtection::HiddenVolumeReadOnly)
-					ShowInfo ("HIDVOL_PROT_WARN_AFTER_MOUNT");
+					if (newMountedVolumes.back()->Protection == VolumeProtection::HiddenVolumeReadOnly)
+						ShowInfo ("HIDVOL_PROT_WARN_AFTER_MOUNT");
+				}
 			}
 		}
+#ifdef VC_MACOSX_FSKIT
+		catch (...)
+		{
+			// A later failure must not hide the favorites already found incomplete.
+			if (!incomplete.IsEmpty())
+				ShowWarning (LangString["FSKIT_FAVORITES_INCOMPLETE"] + incomplete);
+			throw;
+		}
+#endif
 
-		if (!newMountedVolumes.empty() && GetPreferences().CloseSecurityTokenSessionsAfterMount)
+		if (newMountedVolumes.size() > previouslyMounted && GetPreferences().CloseSecurityTokenSessionsAfterMount)
 			Token::CloseAllSessions();
 
 #ifdef VC_MACOSX_FSKIT
 		if (!incomplete.IsEmpty())
 			throw_err (LangString["FSKIT_FAVORITES_INCOMPLETE"] + incomplete);
 #endif
-		return newMountedVolumes;
 	}
 
 	shared_ptr <VolumeInfo> UserInterface::MountVolume (MountOptions &options, bool tryCachedPasswords) const
@@ -1541,6 +1554,24 @@ const FileManager fileManagers[] = {
 
 
 				VolumeInfoList mountedVolumes;
+				const auto reportMounted = [&] {
+					if (Preferences.Verbose && !mountedVolumes.empty())
+					{
+						wxString message;
+						foreach_ref (const VolumeInfo &volume, mountedVolumes)
+						{
+							if (!message.IsEmpty())
+								message += L'\n';
+#ifdef VC_MACOSX_FSKIT
+							if (volume.MountPoint.IsEmpty())
+								message += StringFormatter (LangString["FSKIT_ATTACHED_ONLY"], wstring (volume.Path));
+							else
+#endif
+								message += StringFormatter (LangString["LINUX_VOL_MOUNTED"], wstring (volume.Path));
+						}
+						ShowInfo (message);
+					}
+				};
 #ifdef VC_MACOSX_FSKIT
 				bool deviceScanFailed = false;
 #endif
@@ -1582,14 +1613,14 @@ const FileManager fileManagers[] = {
 							try
 #endif
 							{
-								foreach (shared_ptr <VolumeInfo> v, MountAllFavoriteVolumes(favoriteMountOptions))
-									mountedVolumes.push_back (v);
+								MountAllFavoriteVolumes (favoriteMountOptions, mountedVolumes);
 							}
 #ifdef VC_MACOSX_FSKIT
 							catch (...)
 							{
 								if (deviceScanFailed)
 									ShowWarning ("FSKIT_DEVICE_ACCESS");
+								reportMounted();
 								throw;
 							}
 #endif
@@ -1633,22 +1664,7 @@ const FileManager fileManagers[] = {
 					throw ParameterIncorrect (SRC_POS);
 				}
 
-				if (Preferences.Verbose && !mountedVolumes.empty())
-				{
-					wxString message;
-					foreach_ref (const VolumeInfo &volume, mountedVolumes)
-					{
-						if (!message.IsEmpty())
-							message += L'\n';
-#ifdef VC_MACOSX_FSKIT
-						if (volume.MountPoint.IsEmpty())
-							message += StringFormatter (LangString["FSKIT_ATTACHED_ONLY"], wstring (volume.Path));
-						else
-#endif
-							message += StringFormatter (LangString["LINUX_VOL_MOUNTED"], wstring (volume.Path));
-					}
-					ShowInfo (message);
-				}
+				reportMounted();
 #ifdef VC_MACOSX_FSKIT
 				if (deviceScanFailed)
 					throw FSKitDeviceAccessDenied();

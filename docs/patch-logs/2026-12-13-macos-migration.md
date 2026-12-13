@@ -36,3 +36,14 @@ All checks ran against a fresh `git archive HEAD` build tree with the working-tr
 ## Closure
 
 All four review findings are repaired and covered by focused regression tests. No volume format, cipher, installer or preference behavior changed. The signed deployment of this revision, live mount verification, reverse interoperability, Argon2id, hidden-volume and keyfile coverage remain the open gates listed in the review.
+
+## Follow-up · audit of `74677f95`
+
+An audit of the committed repairs found the following gaps. They are fixed in a later working-tree patch.
+
+- **STT-MAC-001.** The check for contradictory kernel mounts covered only APFS images and ignored snapshot device names. A mounted partition of an HFS+ or exFAT image, or a mounted APFS snapshot such as `/dev/disk106s12s1`, still passed attach-only confirmation. Any mount on the image's disks now blocks confirmation when no folder is reported. A mounted APFS volume with a mounted snapshot stays available. An unmounted image with several APFS containers was also rejected in attach-only mode, and is now accepted when every container and volume is listed.
+- **FSR-MAC-002.** macOS defines `EOPNOTSUPP` separately from `ENOTSUP`. It now counts as an unsupported operation in the device flush, the parent-directory sync and the writable-mount check. Disk nodes return `ENOTTY`, confirmed on a disposable image, and keep the fallback.
+- **STT-MAC-003.** A later mount failure hid favorites already found incomplete, and an incomplete favorite suppressed the verbose list of volumes that did mount. Both are now reported. Discovery errors go to the system log.
+- **FSR-MAC-004.** A successfully recorded marker could not be removed for two seconds, so a worker could exit first and leave updates blocked. Only failures are now delayed, the worker makes one more removal attempt on exit, and repeated failures are logged once.
+
+A fresh FSKit build of the patched tree succeeded on macOS 27.2 arm64. The discovery, reliability, protocol, updater, cleanup, filesystem-check, preflight and build-target suites pass, with the signed-bundle check skipped, and all five volume fixtures decrypt correctly. The logging changes and the parent-directory sync change have no dedicated test. No signed build or live mount was tested.

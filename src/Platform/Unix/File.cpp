@@ -154,7 +154,8 @@ namespace VeraCrypt
 					continue;
 				// A successful fsync cannot clear a prior writeback error. Only
 				// fall back when the filesystem lacks the full-sync operation.
-				const bool unsupported = error == ENOTSUP || error == ENOTTY || error == EINVAL;
+				// EOPNOTSUPP is a separate code on macOS.
+				const bool unsupported = error == ENOTSUP || error == EOPNOTSUPP || error == ENOTTY || error == EINVAL;
 				if (requireDeviceFlush || !unsupported)
 					throw SystemException (SRC_POS, path, error);
 				break;
@@ -199,7 +200,7 @@ namespace VeraCrypt
 		const int error = errno;
 		close (fd);
 
-		if (result != 0 && error != EINVAL && error != ENOTSUP && error != EROFS && error != EBADF)
+		if (result != 0 && error != EINVAL && error != ENOTSUP && error != EOPNOTSUPP && error != EROFS && error != EBADF)
 			throw SystemException (SRC_POS, StringConverter::ToWide (directory), error);
 	}
 

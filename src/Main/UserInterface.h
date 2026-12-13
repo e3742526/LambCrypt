@@ -67,7 +67,8 @@ namespace VeraCrypt
 		virtual shared_ptr <VolumeInfo> MountVolumeThread (MountOptions &options) const { return Core->MountVolume (options);}
 		virtual shared_ptr <VolumeInfo> DismountVolumeThread (shared_ptr <VolumeInfo> volume, bool ignoreOpenFiles, bool interactive = true) const { return Core->DismountVolume (volume, ignoreOpenFiles); }
 		virtual VolumeInfoList MountAllDeviceHostedVolumes (MountOptions &options) const;
-		virtual VolumeInfoList MountAllFavoriteVolumes (MountOptions &options);
+		// Appends each new mount, so the caller keeps them if a later favorite fails.
+		virtual void MountAllFavoriteVolumes (MountOptions &options, VolumeInfoList &newMountedVolumes);
 #ifdef VC_MACOSX_FSKIT
 		virtual bool ResolveFavoriteMountPoint (MountOptions &) const { return true; }
 #endif

@@ -421,7 +421,8 @@ def check_sync_failures(work):
     # but must stop on a writeback failure before publishing a replacement.
     target = work / "header.bak"
     for operation in ("replace", "flush"):
-        for fault in (errno.EIO, errno.ENOSPC, errno.EINTR, errno.ENOTSUP, errno.ENOTTY, errno.EINVAL, 0):
+        for fault in (errno.EIO, errno.ENOSPC, errno.EINTR, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY,
+                      errno.EINVAL, 0):
             target.write_bytes(b"old")
             result = subprocess.run([work / "server", "--header-sync", target, operation, str(fault)], timeout=5)
             expected = fault if fault in (errno.EIO, errno.ENOSPC) else 0

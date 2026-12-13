@@ -215,6 +215,7 @@ struct UserInterface {
     struct MountCore {
         shared_ptr<VolumeInfo> existing = make_shared<VolumeInfo>();
         bool unavailable = false;
+        bool mountFails = false;
         int mounts = 0;
         shared_ptr<VolumeInfo> GetMountedVolume(const VolumePath &path) {
             if (unavailable && path == VolumePath("/a")) throw VolumeDiscoveryFailed(SRC_POS, L"/a");
@@ -223,6 +224,7 @@ struct UserInterface {
         shared_ptr<VolumeInfo> MountVolume(MountOptions &options) {
             assert(*options.Path == VolumePath("/b"));
             ++mounts;
+            if (mountFails) throw runtime_error("mount failed");
             auto result = make_shared<VolumeInfo>();
             result->Protection = VolumeProtection::None;
             result->MasterKeyVulnerable = false;
@@ -231,11 +233,12 @@ struct UserInterface {
     } client;
     MountCore *Core = &client;
     void ShowInfo(const wxString &) {}
-    void ShowWarning(const wxString &) {}
+    wxString warning;
+    void ShowWarning(const wxString &message) { warning = message; }
     bool ResolveFavoriteMountPoint(MountOptions &) { return true; }
     shared_ptr<VolumeInfo> MountVolume(MountOptions &, bool = true) { abort(); }
     shared_ptr<VolumeInfo> MountVolumeWithProtectionRecovery(MountOptions &, const PasswordException &) { abort(); }
-    VolumeInfoList MountAllFavoriteVolumes(MountOptions &);
+    void MountAllFavoriteVolumes(MountOptions &, VolumeInfoList &);
 };
 """ + section("Main/UserInterface.cpp", "#ifdef VC_MACOSX_FSKIT\n\tstatic bool FavoriteMountSatisfied", "shared_ptr <VolumeInfo> UserInterface::MountVolume (") + r"""
 void Check() {
@@ -252,12 +255,13 @@ void Check() {
         FavoriteVolume::SaveList({first, second});
         ui.client.mounts = 0;
         bool failed = false;
-        try { ui.MountAllFavoriteVolumes(options); }
+        VolumeInfoList mounted;
+        try { ui.MountAllFavoriteVolumes(options, mounted); }
         catch (const ErrorMessage &e) {
             failed = true;
             assert(e.operator wxString().Contains("/a"));
         }
-        assert(failed == !satisfied && ui.client.mounts == 1);
+        assert(failed == !satisfied && ui.client.mounts == 1 && mounted.size() == 1);
     };
     current->Discovery = VolumeInfo::ImageAbsent;
     check(false);
@@ -265,6 +269,12 @@ void Check() {
     check(false);
     ui.client.unavailable = true;
     check(false);
+    ui.client.mountFails = true;
+    VolumeInfoList none;
+    try { ui.MountAllFavoriteVolumes(options, none); assert(false); }
+    catch (const runtime_error &) {}
+    assert(none.empty() && ui.warning.Contains("/a"));
+    ui.client.mountFails = false;
     ui.client.unavailable = false;
     current->Discovery = VolumeInfo::ImageAttached;
     check(false);
@@ -325,10 +335,10 @@ struct UserInterface {
         if (denied) throw FSKitDeviceAccessDenied();
         return {make_shared<VolumeInfo>()};
     }
-    VolumeInfoList MountAllFavoriteVolumes(MountOptions &) {
+    void MountAllFavoriteVolumes(MountOptions &, VolumeInfoList &mounted) {
         ++favorites;
+        mounted.push_back(make_shared<VolumeInfo>());
         if (favoriteFailure) throw runtime_error("favorite failed");
-        return {make_shared<VolumeInfo>()};
     }
     bool Run(Command &cmdLine) {
         {
@@ -355,7 +365,7 @@ void Check() {
     UserInterface both;
     both.favoriteFailure = true;
     try { both.Run(cmd); assert(false); } catch (const runtime_error &) {}
-    assert(both.warned && both.devices == 1 && both.favorites == 1);
+    assert(both.warned && both.devices == 1 && both.favorites == 1 && both.reports == 1);
     cmd.ArgCommand = CommandId::MountVolume;
     UserInterface missing;
     try { missing.Run(cmd); assert(false); } catch (const MissingArgument &) {}
