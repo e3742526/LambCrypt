@@ -291,7 +291,7 @@ namespace VeraCrypt
 			// or full disk may refuse creation; neither may be reported as a
 			// recorded marker. An unexpected entry is left untouched for the
 			// operator and the reactivation runbook.
-			bool RecordPendingAttachment (int directory, const string &mountPoint)
+			bool RecordPendingAttachment (int directory, const string &mountPoint, bool reportFailure = true)
 			{
 				// The auxiliary pathname can disappear from the mount table.
 				// Keep the recovery indicator in its private parent directory.
@@ -310,8 +310,9 @@ namespace VeraCrypt
 						|| fstatat (directory, "attachment-pending", &state, AT_SYMLINK_NOFOLLOW) != 0
 						|| !S_ISREG (state.st_mode) || state.st_uid != getuid ())
 					{
-						SystemLog::WriteError ("FSKit attachment is unresolved for " + mountPoint + "/volume.dmg"
-							+ ", and its recovery marker could not be recorded (error " + std::to_string (errno) + ").");
+						if (reportFailure)
+							SystemLog::WriteError ("FSKit attachment is unresolved for " + mountPoint + "/volume.dmg"
+								+ ", and its recovery marker could not be recorded (error " + std::to_string (errno) + ").");
 						return false;
 					}
 				}
@@ -356,7 +357,8 @@ namespace VeraCrypt
 				bool attachmentPending = false;
 				bool pendingRecorded = false;
 				bool pendingHandoffClosed = false;
-				// Bounded backoff for retrying a failed marker transition.
+				bool removalFailureReported = false;
+				// Delay between attempts to repeat a failed marker transition.
 				constexpr auto MarkerRetryInterval = std::chrono::seconds (2);
 				Clock::time_point nextMarkerAttempt;
 				bool pollFailureReported = false;
@@ -447,8 +449,10 @@ namespace VeraCrypt
 					{
 						if (markerCreationWanted)
 						{
-							pendingRecorded = RecordPendingAttachment (directory, mountPoint);
-							nextMarkerAttempt = Clock::now() + MarkerRetryInterval;
+							// The first failure was logged at the handoff.
+							pendingRecorded = RecordPendingAttachment (directory, mountPoint, false);
+							if (!pendingRecorded)
+								nextMarkerAttempt = Clock::now() + MarkerRetryInterval;
 						}
 						else if (unlinkat (directory, "attachment-pending", 0) == 0 || errno == ENOENT)
 						{
@@ -457,9 +461,11 @@ namespace VeraCrypt
 						}
 						else
 						{
+							if (!removalFailureReported)
+								SystemLog::WriteError ("FSKit resolved its pending attachment for " + mountPoint
+									+ ", but its recovery marker could not be removed (error " + std::to_string (errno) + ").");
+							removalFailureReported = true;
 							nextMarkerAttempt = Clock::now() + MarkerRetryInterval;
-							SystemLog::WriteError ("FSKit resolved its pending attachment for " + mountPoint
-								+ ", but its recovery marker could not be removed (error " + std::to_string (errno) + ").");
 						}
 					}
 					// Disk Images queries and unmount run in a helper, with the
@@ -583,7 +589,10 @@ namespace VeraCrypt
 									observeLateMedia = true;
 									pendingHandoffClosed = true;
 									pendingRecorded = RecordPendingAttachment (directory, mountPoint);
-									nextMarkerAttempt = Clock::now() + MarkerRetryInterval;
+									// Only a failure is delayed. A recorded marker must
+									// be removable as soon as the attachment resolves.
+									if (!pendingRecorded)
+										nextMarkerAttempt = Clock::now() + MarkerRetryInterval;
 								}
 								close (commit);
 								descriptors[1].fd = -1;
@@ -606,6 +615,12 @@ namespace VeraCrypt
 						close (connection);
 					}
 				}
+
+				// The worker only leaves the loop after its attachment resolves. A
+				// marker left behind here would block updates with no worker to clear it.
+				if (pendingRecorded && unlinkat (directory, "attachment-pending", 0) != 0 && errno != ENOENT)
+					SystemLog::WriteError ("FSKit worker is exiting for " + mountPoint
+						+ " without removing its recovery marker (error " + std::to_string (errno) + ").");
 
 				try { volume.Close (); }
 				catch (...) { }
@@ -689,7 +704,7 @@ namespace VeraCrypt
 				catch (const SystemException &error)
 				{
 					const int code = error.GetErrorCode();
-					if (code == ENOTSUP || code == ENOTTY || code == EINVAL)
+					if (code == ENOTSUP || code == EOPNOTSUPP || code == ENOTTY || code == EINVAL)
 						throw ExternalException (SRC_POS, L"The backing storage does not support the full sync required for a writable FSKit mount. Try opening this volume read-only.");
 					throw;
 				}

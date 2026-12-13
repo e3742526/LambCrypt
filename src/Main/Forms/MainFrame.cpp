@@ -881,7 +881,8 @@ namespace VeraCrypt
 				mountOptions.Pim = CmdLine->ArgPim;
 			}
 			mountOptions.EMVSupportEnabled = GetPreferences().EMVSupportEnabled;
-			Gui->MountAllFavoriteVolumes (mountOptions);
+			VolumeInfoList newMountedVolumes;
+			Gui->MountAllFavoriteVolumes (mountOptions, newMountedVolumes);
 		}
 		catch (exception &e)
 		{
