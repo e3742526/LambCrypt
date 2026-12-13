@@ -87,8 +87,8 @@ namespace VeraCrypt
 		static void Copy (const FilePath &sourcePath, const FilePath &destinationPath, bool preserveTimestamps = true);
 		void Delete ();
 		void Flush () const;
-		// On macOS, asks the drive to flush its write cache. Callers that require
-		// the device flush receive its error instead of falling back to fsync.
+		// On macOS, fall back to fsync only for unsupported device flushes
+		// and only if the caller permits it. Always report writeback errors.
 		void FlushToStableStorage (bool requireDeviceFlush = false) const;
 		uint32 GetDeviceSectorSize () const;
 		static size_t GetOptimalReadSize () { return OptimalReadSize; }

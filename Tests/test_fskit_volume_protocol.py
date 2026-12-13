@@ -417,6 +417,19 @@ def check_long_socket_path(work):
 
 
 def check_sync_failures(work):
+    # Header updates can use ordinary fsync on unsupported filesystems,
+    # but must stop on a writeback failure before publishing a replacement.
+    target = work / "header.bak"
+    for operation in ("replace", "flush"):
+        for fault in (errno.EIO, errno.ENOSPC, errno.EINTR, errno.ENOTSUP, errno.ENOTTY, errno.EINVAL, 0):
+            target.write_bytes(b"old")
+            result = subprocess.run([work / "server", "--header-sync", target, operation, str(fault)], timeout=5)
+            expected = fault if fault in (errno.EIO, errno.ENOSPC) else 0
+            assert result.returncode == expected, (operation, fault, result.returncode)
+            assert target.read_bytes() == (b"new" if operation == "replace" and not expected else b"old")
+            assert not list(work.glob(".header.bak.*"))
+    print("PASS: header sync propagates hard errors and preserves the previous backup on failure")
+
     for mode, expected_error in (("sync-interrupted", 0), ("sync-error", errno.EIO),
                                  ("sync-unsupported", errno.ENOTSUP)):
         with serve(work, 3, mode=mode):

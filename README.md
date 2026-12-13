@@ -14,7 +14,7 @@ created in LambCrypt open in VeraCrypt.**
 
 Based on TrueCrypt, freely available at [http://www.truecrypt.org/](http://www.truecrypt.org/).
 
-The Unix command is `lambcrypt`. The macOS application is `LambCrypt.app`.
+The Unix command is `lambcrypt`. The macOS application is `LambCrypt-FSKit.app`.
 The application, installers and bundled documentation are English only.
 
 [Bundled guide](doc/html/en/Documentation.html) · [Upstream and compatibility](UPSTREAM.md) · [Bug log](BUGLOG.md) · [Report an issue](https://github.com/e3742526/LambCrypt/issues) · [License](License.txt)

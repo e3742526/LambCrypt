@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <set>
 #include <vector>
 #include <CoreFoundation/CoreFoundation.h>
 #include <sys/param.h>
@@ -116,6 +117,8 @@ namespace VeraCrypt
 	struct DiskImageLayout
 	{
 		DevicePath WholeDevice;
+		set <string> Devices;
+		bool MountStateKnown = true;
 		bool IsApfs = false;
 		bool Complete = false;
 		bool Unsupported = false;
@@ -138,6 +141,7 @@ namespace VeraCrypt
 		string wholeDevice;
 		string rawDevice;
 		string apfsVolume;
+		bool malformedMount = false;
 		size_t wholeDisks = 0, rawDisks = 0, apfsStores = 0, apfsContainers = 0, apfsVolumes = 0, mountedFilesystems = 0;
 
 		CFIndex count = CFArrayGetCount (entities);
@@ -158,6 +162,8 @@ namespace VeraCrypt
 
 			if (layout)
 			{
+				if (IsPlainDiskDevicePath (devEntry))
+					layout->Devices.insert (devEntry);
 				const string hint = CFDictionaryGetStdString (entryDict, "content-hint");
 				if (hint == "GUID_partition_scheme")
 				{
@@ -183,6 +189,8 @@ namespace VeraCrypt
 			}
 
 			string currentMountPoint = CFDictionaryGetStdString (entryDict, "mount-point");
+			if (currentMountPoint.empty() && CFDictionaryContainsKey (entryDict, CFSTR ("mount-point")))
+				malformedMount = true;
 			if (!currentMountPoint.empty())
 			{
 				if (mountedDevice.empty())
@@ -209,6 +217,12 @@ namespace VeraCrypt
 			layout->Complete = (rawApfs || apfsStores == 1) && apfsContainers == 1 && apfsVolumes == 1;
 			layout->Unsupported = apfsStores > 1 || apfsContainers > 1 || apfsVolumes > 1
 				|| mountedFilesystems > 1 || (mountedFilesystems == 1 && mountedDevice != apfsVolume);
+			// A multi-volume image may be inspected without mounting it. A
+			// missing child or a mounted unsupported layout cannot establish
+			// that state, even when the whole disk is known for detach.
+			layout->MountStateKnown = !malformedMount && layout->Devices.size() == static_cast <size_t> (count)
+				&& (rawApfs || apfsStores == 1) && apfsContainers == 1 && apfsVolumes > 0
+				&& (!layout->Unsupported || mountedFilesystems == 0);
 			if (!layout->Complete || layout->Unsupported || mountedDevice.empty())
 			{
 				device = layout->WholeDevice;
@@ -326,7 +340,9 @@ namespace VeraCrypt
 				throw ParameterIncorrect (SRC_POS);
 			if (!matchedDevice.IsEmpty() && (currentDevice != matchedDevice || currentMount != matchedMount
 				|| currentLayout.WholeDevice != matchedLayout.WholeDevice || currentLayout.IsApfs != matchedLayout.IsApfs
-				|| currentLayout.Complete != matchedLayout.Complete || currentLayout.Unsupported != matchedLayout.Unsupported))
+				|| currentLayout.Complete != matchedLayout.Complete || currentLayout.Unsupported != matchedLayout.Unsupported
+				|| (currentLayout.IsApfs && (currentLayout.Devices != matchedLayout.Devices
+					|| currentLayout.MountStateKnown != matchedLayout.MountStateKnown))))
 				throw ExternalException (SRC_POS, L"macOS reported conflicting attachments for the LambCrypt disk image.");
 			matchedDevice = currentDevice;
 			matchedMount = currentMount;
@@ -710,11 +726,24 @@ namespace VeraCrypt
 		// Detach obtains fresh ownership evidence separately from this snapshot.
 		if (mounts)
 		{
+			if (!layout.MountStateKnown)
+				return;
 			const MountedFilesystem *current = nullptr;
 			for (const auto &entry : *mounts)
 			{
 				if (entry->Device != device)
+				{
+					// A kernel mount can precede its Disk Images child record.
+					// Compare the exact parent disk, so disk10 never matches disk100.
+					if (layout.IsApfs)
+					{
+						const string path = entry->Device;
+						if (IsPlainDiskDevicePath (path) && (layout.Devices.count (path)
+							|| layout.Devices.count (path.substr (0, path.find ('s', 9)))))
+							return;
+					}
 					continue;
+				}
 				if (current || entry->MountPoint.IsEmpty())
 					return;
 				current = entry.get();

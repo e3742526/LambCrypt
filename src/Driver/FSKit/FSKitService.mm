@@ -286,14 +286,37 @@ namespace VeraCrypt
 				return 0;
 			}
 
-			void RecordPendingAttachment (int directory, const string &mountPoint)
+			// Returns true only when the recovery marker is present on disk. A
+			// previous worker may have recorded this attachment, and a failing
+			// or full disk may refuse creation; neither may be reported as a
+			// recorded marker. An unexpected entry is left untouched for the
+			// operator and the reactivation runbook.
+			bool RecordPendingAttachment (int directory, const string &mountPoint)
 			{
 				// The auxiliary pathname can disappear from the mount table.
 				// Keep the recovery indicator in its private parent directory.
-				const int fd = openat (directory, "attachment-pending", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+				int fd;
+				do { fd = openat (directory, "attachment-pending", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600); }
+				while (fd < 0 && errno == EINTR);
 				if (fd >= 0)
+				{
 					close (fd);
+				}
+				else
+				{
+					// Accept only a regular marker this user recorded earlier.
+					struct stat state;
+					if (errno != EEXIST
+						|| fstatat (directory, "attachment-pending", &state, AT_SYMLINK_NOFOLLOW) != 0
+						|| !S_ISREG (state.st_mode) || state.st_uid != getuid ())
+					{
+						SystemLog::WriteError ("FSKit attachment is unresolved for " + mountPoint + "/volume.dmg"
+							+ ", and its recovery marker could not be recorded (error " + std::to_string (errno) + ").");
+						return false;
+					}
+				}
 				SystemLog::WriteError ("FSKit attachment is unresolved for " + mountPoint + "/volume.dmg");
+				return true;
 			}
 
 			void RunWorker (int listener, int commit, int directory, int volumeReservation, int slotReservation,
@@ -332,6 +355,10 @@ namespace VeraCrypt
 				bool attachmentRequested = false;
 				bool attachmentPending = false;
 				bool pendingRecorded = false;
+				bool pendingHandoffClosed = false;
+				// Bounded backoff for retrying a failed marker transition.
+				constexpr auto MarkerRetryInterval = std::chrono::seconds (2);
+				Clock::time_point nextMarkerAttempt;
 				bool pollFailureReported = false;
 				const auto pauseAfterPollError = [&] {
 					if (!pollFailureReported)
@@ -409,10 +436,31 @@ namespace VeraCrypt
 							}
 						}
 					}
-					if (pendingRecorded && !attachmentPending)
+					// The recovery marker is the only clue to this attachment once
+					// the worker exits, so a failed transition is retried with a
+					// bounded backoff instead of being forgotten. Creation is
+					// retried while the attachment stays unresolved; removal is
+					// retried once it resolves. An already absent marker counts
+					// as a completed removal.
+					const bool markerCreationWanted = pendingHandoffClosed && attachmentPending;
+					if (markerCreationWanted != pendingRecorded && Clock::now() >= nextMarkerAttempt)
 					{
-						unlinkat (directory, "attachment-pending", 0);
-						pendingRecorded = false;
+						if (markerCreationWanted)
+						{
+							pendingRecorded = RecordPendingAttachment (directory, mountPoint);
+							nextMarkerAttempt = Clock::now() + MarkerRetryInterval;
+						}
+						else if (unlinkat (directory, "attachment-pending", 0) == 0 || errno == ENOENT)
+						{
+							pendingRecorded = false;
+							nextMarkerAttempt = Clock::time_point ();
+						}
+						else
+						{
+							nextMarkerAttempt = Clock::now() + MarkerRetryInterval;
+							SystemLog::WriteError ("FSKit resolved its pending attachment for " + mountPoint
+								+ ", but its recovery marker could not be removed (error " + std::to_string (errno) + ").");
+						}
 					}
 					// Disk Images queries and unmount run in a helper, with the
 					// worker serving the filesystem throughout either operation.
@@ -533,8 +581,9 @@ namespace VeraCrypt
 								else if (attachmentPending)
 								{
 									observeLateMedia = true;
-									RecordPendingAttachment (directory, mountPoint);
-									pendingRecorded = true;
+									pendingHandoffClosed = true;
+									pendingRecorded = RecordPendingAttachment (directory, mountPoint);
+									nextMarkerAttempt = Clock::now() + MarkerRetryInterval;
 								}
 								close (commit);
 								descriptors[1].fd = -1;
