@@ -1697,6 +1697,7 @@
     <entry lang="en" key="VOLUME_ATTACHED_NO_FOLDER">Image attached without a mount folder</entry>
     <entry lang="en" key="FSKIT_FAVORITE_FOLDER_MISSING">The saved folder is unavailable.\n\n{0}\n\nChoose another folder or use Automatic for this mount. The saved favorite will stay unchanged.</entry>
     <entry lang="en" key="FSKIT_ATTACHED_ONLY">Attached {0} without mounting its filesystem.</entry>
+    <entry lang="en" key="FSKIT_FAVORITES_INCOMPLETE">LambCrypt could not confirm the requested mount folder or protection for these favorites. Check the volume list before retrying.</entry>
     <entry lang="en" key="VOLUME_STATUS_UNKNOWN">Status unavailable</entry>
     <entry lang="en" key="VOLUME_IMAGE_ABSENT">Image detached; unmount to finish</entry>
     <entry lang="en" key="MACOSX_OPEN_IN_FINDER">Open in Finder</entry>

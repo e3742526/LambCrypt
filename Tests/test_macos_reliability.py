@@ -31,6 +31,7 @@ def main():
 #include "Main/Xml.h"
 #include "Main/Application.h"
 #include "Main/FavoriteVolume.h"
+#include "Main/UserInterfaceException.h"
 #include <sys/stat.h>
 #include "Platform/SystemLog.h"
 #include <unistd.h>
@@ -195,6 +196,105 @@ void Check() {
     path.device = false;
     assert(!mount.RequiresElevation() && calls == 3);
     cout << "PASS: device access modes, permission change, dismount and file routing\n";
+}
+}
+namespace FavoriteBatch {
+struct BusyScope { explicit BusyScope(void *) {} };
+struct FavoritePasswordCache { static void Clear() {} };
+struct CloseSecurityTokenSessionsAfterMountScope { explicit CloseSecurityTokenSessionsAfterMountScope(bool) {} };
+struct Token { static void CloseAllSessions() {} };
+static struct { wxString operator[](const char *key) const { return key; } } LangString;
+static wxString StringFormatter(const wxString &key, const wstring &path) { return key + wxString(path); }
+struct UserInterface {
+    struct Settings {
+        bool NonInteractive = true, CachePasswordDuringMultipleMount = false, CloseSecurityTokenSessionsAfterMount = false;
+    } Preferences;
+    const Settings &GetPreferences() const { return Preferences; }
+    struct Command { bool ArgCacheFavorites = false; } command;
+    Command *CmdLine = &command;
+    struct MountCore {
+        shared_ptr<VolumeInfo> existing = make_shared<VolumeInfo>();
+        bool unavailable = false;
+        int mounts = 0;
+        shared_ptr<VolumeInfo> GetMountedVolume(const VolumePath &path) {
+            if (unavailable && path == VolumePath("/a")) throw VolumeDiscoveryFailed(SRC_POS, L"/a");
+            return path == VolumePath("/a") ? existing : nullptr;
+        }
+        shared_ptr<VolumeInfo> MountVolume(MountOptions &options) {
+            assert(*options.Path == VolumePath("/b"));
+            ++mounts;
+            auto result = make_shared<VolumeInfo>();
+            result->Protection = VolumeProtection::None;
+            result->MasterKeyVulnerable = false;
+            return result;
+        }
+    } client;
+    MountCore *Core = &client;
+    void ShowInfo(const wxString &) {}
+    void ShowWarning(const wxString &) {}
+    bool ResolveFavoriteMountPoint(MountOptions &) { return true; }
+    shared_ptr<VolumeInfo> MountVolume(MountOptions &, bool = true) { abort(); }
+    shared_ptr<VolumeInfo> MountVolumeWithProtectionRecovery(MountOptions &, const PasswordException &) { abort(); }
+    VolumeInfoList MountAllFavoriteVolumes(MountOptions &);
+};
+""" + section("Main/UserInterface.cpp", "#ifdef VC_MACOSX_FSKIT\n\tstatic bool FavoriteMountSatisfied", "shared_ptr <VolumeInfo> UserInterface::MountVolume (") + r"""
+void Check() {
+    UserInterface ui;
+    auto current = ui.client.existing;
+    current->Path = VolumePath("/a");
+    current->VirtualDevice = DevicePath("/dev/disk42");
+    current->Protection = VolumeProtection::None;
+    auto first = make_shared<FavoriteVolume>(current->Path, DirectoryPath(), 1, false, false);
+    auto second = make_shared<FavoriteVolume>(VolumePath("/b"), DirectoryPath(), 2, false, false);
+    first->Automatic = second->Automatic = true;
+    MountOptions options;
+    auto check = [&](bool satisfied) {
+        FavoriteVolume::SaveList({first, second});
+        ui.client.mounts = 0;
+        bool failed = false;
+        try { ui.MountAllFavoriteVolumes(options); }
+        catch (const ErrorMessage &e) {
+            failed = true;
+            assert(e.operator wxString().Contains("/a"));
+        }
+        assert(failed == !satisfied && ui.client.mounts == 1);
+    };
+    current->Discovery = VolumeInfo::ImageAbsent;
+    check(false);
+    current->Discovery = VolumeInfo::DiscoveryUnknown;
+    check(false);
+    ui.client.unavailable = true;
+    check(false);
+    ui.client.unavailable = false;
+    current->Discovery = VolumeInfo::ImageAttached;
+    check(false);
+    options.NoFilesystem = true;
+    check(true);
+    options.NoFilesystem = false;
+    first->Automatic = false;
+    check(true);
+    assert(mkdir("saved", 0700) == 0 && symlink("saved", "saved-link") == 0);
+    current->MountPoint = DirectoryPath("saved");
+    check(false);
+    first->Automatic = true;
+    check(true);
+    options.Protection = VolumeProtection::HiddenVolumeReadOnly;
+    check(false);
+    current->Protection = VolumeProtection::HiddenVolumeReadOnly;
+    check(true);
+    options.Protection = VolumeProtection::None;
+    first->ReadOnly = true;
+    check(false);
+    current->Protection = VolumeProtection::ReadOnly;
+    check(true);
+    first->Automatic = false;
+    first->MountPoint = DirectoryPath("different");
+    check(false);
+    first->MountPoint = DirectoryPath("saved-link");
+    check(true);
+    check(true);
+    FavoriteVolume::SaveList({});
+    cout << "PASS: existing favorites require confirmed state, folder and protection while independent entries proceed\n";
 }
 }
 namespace BatchTest {
@@ -401,6 +501,7 @@ int main() {
     VeraCrypt::CheckPersistence();
     VeraCrypt::FolderTest::Check();
     VeraCrypt::CheckMountResult();
+    VeraCrypt::FavoriteBatch::Check();
     VeraCrypt::DeviceTest::Check();
     VeraCrypt::BatchTest::Check();
     VeraCrypt::LinuxDiscovery::Check();

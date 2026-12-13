@@ -82,6 +82,27 @@ extern "C" ssize_t TestPositionedWrite (int fd, const void *data, size_t length,
 
 int main (int argc, char **argv)
 {
+	if (argc == 5 && string (argv[1]) == "--header-sync")
+	{
+		const FilePath path (argv[2]);
+		nextSyncError = std::stoi (argv[4]);
+		try
+		{
+			if (string (argv[3]) == "replace")
+			{
+				const uint8 data[] = { 'n', 'e', 'w' };
+				File::WriteDurably (path, ConstBufferPtr (data, sizeof (data)), true);
+			}
+			else
+			{
+				File file;
+				file.Open (path, File::OpenReadWrite);
+				file.FlushToStableStorage();
+			}
+			return nextSyncError == 0 ? 0 : 1;
+		}
+		catch (const SystemException &error) { return error.GetErrorCode(); }
+	}
 	if (argc == 2 && string (argv[1]) == "--check-buffer-erase")
 	{
 		SecureBuffer buffer;

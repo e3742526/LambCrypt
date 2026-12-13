@@ -152,10 +152,11 @@ namespace VeraCrypt
 				const int error = errno;
 				if (error == EINTR)
 					continue;
-				if (requireDeviceFlush)
+				// A successful fsync cannot clear a prior writeback error. Only
+				// fall back when the filesystem lacks the full-sync operation.
+				const bool unsupported = error == ENOTSUP || error == ENOTTY || error == EINVAL;
+				if (requireDeviceFlush || !unsupported)
 					throw SystemException (SRC_POS, path, error);
-				// Header maintenance historically falls back on filesystems
-				// that cannot honor the device flush.
 				break;
 			}
 		}

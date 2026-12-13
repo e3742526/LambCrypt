@@ -19,6 +19,9 @@
 #include <climits>
 #include <langinfo.h>
 #include <set>
+#ifdef VC_MACOSX_FSKIT
+#include <sys/stat.h>
+#endif
 #include <typeinfo>
 #include <wx/apptrait.h>
 #include <wx/cmdline.h>
@@ -1008,6 +1011,27 @@ namespace VeraCrypt
 		return newMountedVolumes;
 	}
 
+#ifdef VC_MACOSX_FSKIT
+	static bool FavoriteMountSatisfied (const MountOptions &request, const VolumeInfo &current)
+	{
+		if (current.Discovery != VolumeInfo::ImageAttached || current.VirtualDevice.IsEmpty()
+			|| (request.Protection != VolumeProtection::None && current.Protection != request.Protection))
+			return false;
+		if (request.NoFilesystem)
+			return current.MountPoint.IsEmpty();
+		if (current.MountPoint.IsEmpty())
+			return false;
+		if (!request.MountPoint || request.MountPoint->IsEmpty() || *request.MountPoint == current.MountPoint)
+			return true;
+
+		// Disk Images may have resolved a saved alias to its canonical folder.
+		struct stat expected, actual;
+		return stat (string (*request.MountPoint).c_str(), &expected) == 0 && S_ISDIR (expected.st_mode)
+			&& stat (string (current.MountPoint).c_str(), &actual) == 0
+			&& expected.st_dev == actual.st_dev && expected.st_ino == actual.st_ino;
+	}
+#endif
+
 	VolumeInfoList UserInterface::MountAllFavoriteVolumes (MountOptions &options)
 	{
 		BusyScope busy (this);
@@ -1016,8 +1040,34 @@ namespace VeraCrypt
 		batchOptions.UseFavoritePasswordCache = Preferences.CachePasswordDuringMultipleMount || CmdLine->ArgCacheFavorites;
 		finally_do ({ FavoritePasswordCache::Clear(); });
 		VolumeInfoList newMountedVolumes;
+#ifdef VC_MACOSX_FSKIT
+		wxString incomplete;
+#endif
 		foreach_ref (const FavoriteVolume &favorite, FavoriteVolume::LoadList())
 		{
+#ifdef VC_MACOSX_FSKIT
+			// A retained worker is not proof that the requested filesystem
+			// is available. Never start a second mount for an uncertain row.
+			MountOptions favoriteOptions (batchOptions);
+			favorite.ToMountOptions (favoriteOptions);
+			try
+			{
+				auto current = Core->GetMountedVolume (favorite.Path);
+				if (current)
+				{
+					if (!FavoriteMountSatisfied (favoriteOptions, *current))
+						incomplete << L'\n' << wstring (favorite.Path);
+					continue;
+				}
+			}
+			catch (const VolumeDiscoveryFailed &)
+			{
+				incomplete << L'\n' << wstring (favorite.Path);
+				continue;
+			}
+			if (!ResolveFavoriteMountPoint (favoriteOptions))
+				break;
+#else
 			shared_ptr <VolumeInfo> mountedVolume = Core->GetMountedVolume (favorite.Path);
 			if (mountedVolume)
 			{
@@ -1030,9 +1080,6 @@ namespace VeraCrypt
 			// separately by the temporary cache in the application-side core proxy.
 			MountOptions favoriteOptions (batchOptions);
 			favorite.ToMountOptions (favoriteOptions);
-#ifdef VC_MACOSX_FSKIT
-			if (!ResolveFavoriteMountPoint (favoriteOptions))
-				break;
 #endif
 
 			bool mountPerformed = false;
@@ -1101,6 +1148,10 @@ namespace VeraCrypt
 		if (!newMountedVolumes.empty() && GetPreferences().CloseSecurityTokenSessionsAfterMount)
 			Token::CloseAllSessions();
 
+#ifdef VC_MACOSX_FSKIT
+		if (!incomplete.IsEmpty())
+			throw_err (LangString["FSKIT_FAVORITES_INCOMPLETE"] + incomplete);
+#endif
 		return newMountedVolumes;
 	}
 

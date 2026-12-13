@@ -42,13 +42,18 @@ def main():
         raw_apfs_parent = {"dev-entry": "/dev/disk84"}
         raw_apfs = [raw_apfs_parent, apfs_volume, apfs_container]
         apfs_second = {"dev-entry": "/dev/disk106s21", "content-hint": apfs_volume["content-hint"]}
+        unmounted = {key: value for key, value in apfs_volume.items() if key != "mount-point"}
         disk_layouts = {
             "apfs": apfs,
             "apfs-raw": [{**raw_apfs_parent, "content-hint": ""}, apfs_container, apfs_volume],
             "apfs-raw-multiple": [*raw_apfs, apfs_second],
             "apfs-raw-ambiguous": [*raw_apfs, {"dev-entry": "/dev/disk85"}],
             "apfs-raw-slice": [{"dev-entry": "/dev/disk84s1"}, apfs_volume, apfs_container],
-            "apfs-unmounted": [{key: value for key, value in apfs_volume.items() if key != "mount-point"}, *apfs[1:]],
+            "apfs-unmounted": [unmounted, *apfs[1:]],
+            "apfs-unmounted-multiple": [apfs_second, *apfs[1:], unmounted],
+            "apfs-unmounted-raw": [apfs_container, unmounted, raw_apfs_parent],
+            "apfs-malformed": [unmounted, *apfs[1:], {"mount-point": "/Volumes/unknown"}],
+            "apfs-bad-folder": [{**unmounted, "mount-point": 42}, *apfs[1:]],
             "apfs-multiple": [*apfs, apfs_second],
             "apfs-partial": [apfs_parent, apfs_part, apfs_container],
             "apfs-orphan": [apfs_volume, apfs_container],
@@ -127,6 +132,8 @@ def main():
         device_name_check = source[source.index("\tstatic bool IsPlainDiskDevicePath (const string &path)\n"):
                                    source.index("\tstatic int64_t GetDiskMediaRegistryId")]
         unix_source = (ROOT / "src/Core/Unix/CoreUnix.cpp").read_text()
+        confirm_start = unix_source.index("template <typename Refresh>\n\tstatic bool ConfirmFSKitMount")
+        confirm_mount = unix_source[confirm_start:unix_source.index("static bool SameMountDirectory", confirm_start)]
         reservation_start = unix_source.index("\tstatic void ReserveLocalMacVolume")
         mac_reservation = unix_source[reservation_start:unix_source.index("\n#endif", reservation_start)]
         attachment_start = unix_source.index("\t\tDevicePath mountedVirtualDevice;")
@@ -153,6 +160,8 @@ def main():
         mount_lifetime = fskit_source[fskit_source.index("\t\t\tbool TryLockFile"):
                                      fskit_source.index("\t\t\tuint64 FindLateMedia")]
         worker_start = fskit_source.index("\t\t\t\tstruct pollfd descriptors[]")
+        marker_start = fskit_source.index("\n\t\t\t}", fskit_source.index("\t\t\tuint64 FindLateMedia")) + len("\n\t\t\t}")
+        marker_code = fskit_source[marker_start:fskit_source.index("\t\t\tvoid RunWorker", marker_start)]
         worker_end = fskit_source.index("\n\t\t\t\ttry { volume.Close", worker_start)
         worker_loop = fskit_source[worker_start:worker_end].replace("std::chrono::steady_clock", "PublicationClock")
         slot_lock = fskit_source[fskit_source.index("\t\tint TryReserveSlot"):
@@ -200,6 +209,7 @@ using VeraCrypt::OperationDeadline;
 #include <cstdlib>
 #include <fcntl.h>
 #include <map>
+#include <set>
 #include <poll.h>
 #include <sys/file.h>
 #include <sys/mount.h>
@@ -757,8 +767,19 @@ static ssize_t Read(int fd, void *bytes, size_t size) {
 static int Accept(int, void *, void *) { return 15; }
 static int Close(int) { return 0; }
 static int Pipe(int *fds) { fds[0] = 17; fds[1] = 18; return 0; }
-static void RecordPendingAttachment(int, const string &) { ++PendingRecords; }
-static int UnlinkPendingRecord(int, const char *, int) { ++PendingRemovals; return 0; }
+static int MarkerDirectory, CreateFailures, RemoveFailures;
+static int OpenPendingRecord(int directory, const char *name, int flags, mode_t mode) {
+    if (++PendingRecords <= CreateFailures) { errno = ENOSPC; return -1; }
+    return openat(directory, name, flags, mode);
+}
+static int UnlinkPendingRecord(int directory, const char *name, int flags) {
+    if (++PendingRemovals <= RemoveFailures) { errno = EIO; return -1; }
+    return unlinkat(directory, name, flags);
+}
+#define openat OpenPendingRecord
+#define unlinkat UnlinkPendingRecord
+''' + marker_code + r'''
+#undef openat
 static void ServeRequest(int, uid_t, Volume &, VolumeInfo &, const array<uint8_t, 16> &) { ++Requests; }
 static uint64 IORegistryEntryIDMatching(uint64 media) { return media; }
 static bool LookupMedia(uint64, uint64 &) { throw runtime_error("worker watched unconfirmed media"); }
@@ -797,7 +818,6 @@ static pid_t WaitForHelper(pid_t child, int *status, int) {
 #define close Close
 #define fork Fork
 #define pipe Pipe
-#define unlinkat UnlinkPendingRecord
 #define waitpid WaitForHelper
 #define MountTableEntry PublicationTableEntry
 static void Simulate(int publishAfter, bool cancel = false, bool initiallyUnavailable = false,
@@ -818,7 +838,7 @@ static void Simulate(int publishAfter, bool cancel = false, bool initiallyUnavai
     UnavailableThrough = unavailableThrough;
     Cancel = cancel;
     InitiallyUnavailable = initiallyUnavailable;
-    const int listener = 12, commit = 13, directory = 14;
+    const int listener = 12, commit = 13, directory = MarkerDirectory;
     const int volumeReservation = -1, slotReservation = -1, volumeFd = -1;
     const string mountPoint = "/fixture";
     Volume volume;
@@ -851,8 +871,11 @@ static void CheckMediaObservation() {
     Require(Reports == vector<pair<int, uint64>>{{15, 123}, {15, 0}, {15, 0}, {15, 0}},
             "an unconfirmed media identity or inventory skipped the bounded observation request");
 }
-static void CheckLateWorkerPublication() {
+static void CheckLateWorkerPublication(const string &root) {
     using namespace WorkerPublicationTest;
+    MarkerDirectory = open(root.c_str(), O_RDONLY | O_DIRECTORY);
+    Require(MarkerDirectory >= 0, "cannot open marker fixture directory");
+    finally_do_arg(int, MarkerDirectory, { close(finally_arg); });
     Simulate(3);
     Require(Probes == 3 && Requests == 1 && ExitChecks == 1,
             "worker exited before a late mount appeared or stopped responding during publication");
@@ -882,6 +905,25 @@ static void CheckLateWorkerPublication() {
     Require(ExitChecks == 4 && Requests >= 1 && Elapsed >= chrono::seconds(15)
             && PendingRecords == 1 && PendingRemovals == 1,
             "worker released a pending attach before its late image appeared and was released");
+    const string marker = root + "/attachment-pending";
+    CreateFailures = RemoveFailures = 1;
+    Simulate(3, false, false, 0, 0, {0, 1, 0});
+    Require(PendingRecords == 2 && PendingRemovals == 2 && ExitChecks == 3
+            && access(marker.c_str(), F_OK) == -1 && errno == ENOENT,
+            "worker lost a failed marker transition instead of retrying it");
+    CreateFailures = RemoveFailures = 0;
+    int existing = open(marker.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    Require(existing >= 0, "cannot create pending marker fixture");
+    close(existing);
+    Simulate(3, false, false, 0, 0, {0, 1, 0});
+    Require(PendingRecords == 1 && PendingRemovals == 1 && access(marker.c_str(), F_OK) == -1,
+            "worker failed to reconcile an existing marker");
+    Require(symlink("unrelated", marker.c_str()) == 0, "cannot create unexpected marker fixture");
+    Simulate(3, false, false, 0, 0, {0, 1, 0});
+    struct stat state;
+    Require(PendingRemovals == 0 && lstat(marker.c_str(), &state) == 0 && S_ISLNK(state.st_mode),
+            "worker accepted an unexpected marker");
+    unlink(marker.c_str());
     Simulate(0, false, false, 0, 0, {0, 1, 0});
     Require(MountedChecks == 0 && ExitChecks == 3 && Elapsed >= chrono::seconds(20),
             "worker missed a late image when it never observed the auxiliary mount");
@@ -1708,7 +1750,32 @@ int main(int argc, char **argv) {
         Require(volumes.front()->Discovery == VolumeInfo::ImageAttached
                 && volumes.front()->DiskImageDevice == "/dev/disk84"
                 && volumes.front()->MountPoint == ListedFolder, "APFS child must match the mount, not its parent");
+        // Check discovery and the actual mount-success predicate together.
+        // The synthetic kernel mount survives a missing Disk Images folder.
+        auto checkAttachOnly = [&](const string &name, bool expected) {
+            Inventory = Read(root + "/" + name);
+            core.UpdateMountedVolumesInfo(volumes);
+            auto current = volumes.front();
+            const bool ready = ConfirmFSKitMount(current, DevicePath("/dev/disk84"), true,
+                [&] { return volumes.front(); });
+            Require(ready == expected, "APFS attach-only result disagreed with child mount evidence");
+            if (!expected)
+                Require(current->Discovery == VolumeInfo::DiscoveryUnknown && current->VirtualDevice.IsEmpty(),
+                        "uncertain APFS layout exposed a formatter device");
+            Require(FSKit::GetAttachedDiskImageDevice(current->AuxMountPoint) == "/dev/disk84",
+                    "APFS mount uncertainty lost the whole disk for teardown");
+        };
+        checkAttachOnly("apfs-unmounted", false);
+        checkAttachOnly("apfs-unmounted-raw", false);
+        KernelMountDevice = "/dev/disk106s21";
+        checkAttachOnly("apfs-unmounted-multiple", false);
+        checkAttachOnly("apfs-unmounted", false);
+        KernelMountDevice = "/dev/disk1060s12";
+        for (const auto *name : {"apfs-unmounted", "apfs-unmounted-multiple", "apfs-unmounted-raw"})
+            checkAttachOnly(name, true);
         ReportKernelMount = false;
+        for (const auto *name : {"apfs-multiple", "apfs-raw-multiple", "apfs-partial", "apfs-malformed", "apfs-bad-folder"})
+            checkAttachOnly(name, false);
         std::cout << "PASS: exact and alias matches, conflicting and incomplete inventories, batch queries, and fresh lookup\n";
         Inventory = Read(root + "/exact");
         CheckDismount(core, image, root);
@@ -1732,7 +1799,7 @@ int main(int argc, char **argv) {
         std::cout << "PASS: per-mount inactivity uses fresh observations and resets for replacements\n";
         SlotViewTest::CheckOpenSelectedVolume();
         std::cout << "PASS: Finder opens require a fresh visible volume identity\n";
-        CheckLateWorkerPublication();
+        CheckLateWorkerPublication(root);
         std::cout << "PASS: late publication, cancellation, worker retention, and exit after disk image release\n";
         CheckAuxiliaryMountStartup();
         std::cout << "PASS: auxiliary mount deadline and confirmed and unconfirmed worker cleanup\n";
@@ -2001,7 +2068,7 @@ static void CheckOpenSelectedVolume() {
         unit = work / "discovery.cpp"
         unit.write_text(prelude + slot_view_fixture + helpers + attached_device + "\n#define sync CountGlobalSync\n" + dismount + "\n#undef sync\n"
                         + refresh + device_name_check + attach + rollback_fixture + observation_fixture + auxiliary_fixture
-                        + mount_guard_fixture + publication_fixture + tests)
+                        + mount_guard_fixture + publication_fixture + confirm_mount + tests)
         command = ["clang++", "-std=c++11", "-DVC_MACOSX_FSKIT", "-I" + str(ROOT / "src"), str(unit), "-framework", "CoreFoundation", "-o", str(work / "discovery")]
         subprocess.run(command, check=True)
         subprocess.run([str(work / "discovery"), str(work), str(image)], check=True, timeout=20)
