@@ -118,6 +118,8 @@ development builds have passed read-only and read-write trials with HFS+ and
 FAT12/16/32 volumes on macOS 26 (arm64). Activation can vary by host. The
 [FSKit migration notes](FSKIT-MIGRATION.md) record the remaining checks.
 
+For the findings behind those checks, see the [December 13 macOS migration review](MACOS-MIGRATION-REVIEW-2026-12-13.md).
+
 ## Fixes beyond upstream
 
 Fixes made in LambCrypt so far include:
