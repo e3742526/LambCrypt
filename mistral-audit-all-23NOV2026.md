@@ -2,7 +2,7 @@
 
 **Report ID:** `mistral-audit-all-23NOV2026`
 **Date:** 23 November 2026
-**Repository:** `/Users/eric/Work/vscode/VeraCrypt` (fork of VeraCrypt rebranded "LambCrypt")
+**Repository:** `<HOME>/Work/vscode/VeraCrypt` (fork of VeraCrypt rebranded "LambCrypt")
 **Audited HEAD:** `954a10b9` — `build(macos): add FSKit packaging verification and signing options`
 **Method:** agent-skills catalog exhaustive audit-suite (13 required lenses + 19 applicable/adapted standalone skills), executed as a **static code scan only** by 20 independent read-only audit agents
 **Authority:** read-only. No code was modified, no builds/tests/application were executed, no playtest was run.
@@ -79,7 +79,7 @@ The CI/CD trust chain itself is clean (pinned actions, least-privilege tokens, S
 
 ## 3. Steps to Reproduce This Audit
 
-1. **Load the catalog skill**: load `agent-skills-catalog`; then call `tools.mcp_agent_skills.search_skills` with query *"full comprehensive exhaustive audit scan of the entire repository, report only, no code changes"*, `repo_path: /Users/eric/Work/vscode/VeraCrypt`, `limit: 20` (values >20 are rejected by the tool). The response contains `selection.required_lens_skill_ids` (13), `selection.standalone_candidates_to_triage` (~40), and the instruction to triage each candidate's applicability gate and record exclusions.
+1. **Load the catalog skill**: load `agent-skills-catalog`; then call `tools.mcp_agent_skills.search_skills` with query *"full comprehensive exhaustive audit scan of the entire repository, report only, no code changes"*, `repo_path: <HOME>/Work/vscode/VeraCrypt`, `limit: 20` (values >20 are rejected by the tool). The response contains `selection.required_lens_skill_ids` (13), `selection.standalone_candidates_to_triage` (~40), and the instruction to triage each candidate's applicability gate and record exclusions.
 2. **Triage the standalone candidates** by surface/target against the repo (C/C++ desktop+driver crypto app). Record applicable/excluded in a coverage matrix (§2.2–2.4).
 3. **Load each selected skill**: `tools.mcp_agent_skills.load_skill({skill_id})`, then load its `required_shared_contracts` (`000_common/audit-base/*`) via `tools.mcp_agent_skills.load_skill_file({skill_id, path})` — relative `000_common/...` paths only (absolute paths are rejected).
 4. **Run each skill's methodology as a static code scan** with these binding rules: (a) every finding cites `path:line` + a verbatim snippet read from `src/`, `Tests/`, `.github/`; (b) no build, no test run, no app execution, no playtest; (c) never open BUGLOG.md / FSKIT-MIGRATION.md / SECURITY-REPAIR-PLAN.md / SOURCE-AUDIT-2026-11-21.md / Tests/README-macos-lifecycle.md / any `*audit*`/`*report*`/`*buglog*`/`*migration*` file / session logs; (d) runtime-dependent confidence capped per the skill's confidence calibration (static evidence ⇒ code-property "Confirmed", runtime manifestation "Likely"/"Plausible" at most).

@@ -146,3 +146,21 @@ src/Setup/PortableRelease
 
 src/SetupDLL/Debug
 src/SetupDLL/Release
+
+# Local audit report & non-critical privacy/hygiene ignores
+PUBLIC_RELEASE_AUDIT_REPORT.md
+._*
+.env
+.env.local
+.env.*.local
+!.env.example
+!.env.*.example
+!.env.sample
+.claude/
+.codex/
+.cursor/
+.gemini/
+.antigravity/
+.dory/
+.muninn/
+.fskit-preboot-snapshot-*

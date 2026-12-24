@@ -1,13 +1,13 @@
 # Unrelated & Specialized Audit Skills Adaptation Analysis (`gem-hydrogen--auditskill-analysis-23NOV2026`)
 
-> **Scope Notice**: Companion methodological & technical report to [gem-hydrogen--audit-all-23NOV2026.md](file:///Users/eric/Work/vscode/VeraCrypt/gem-hydrogen--audit-all-23NOV2026.md). Details how all **26 unrelated / domain-specialized `audit-*` skills** from `/Users/eric/Work/vscode/agent-skills/010_audit/` were systematically domain-translated onto the LambCrypt / VeraCrypt (`main` @ `954a10b9`) C/C++/Objective-C++/Swift/assembly/shell/CMake/Python codebase via **static code scan only** (zero code modifications, zero reading of prior audit logs/reports, zero playtests).
+> **Scope Notice**: Companion methodological & technical report to [gem-hydrogen--audit-all-23NOV2026.md](file://<HOME>/Work/vscode/VeraCrypt/gem-hydrogen--audit-all-23NOV2026.md). Details how all **26 unrelated / domain-specialized `audit-*` skills** from `<HOME>/Work/vscode/agent-skills/010_audit/` were systematically domain-translated onto the LambCrypt / VeraCrypt (`main` @ `954a10b9`) C/C++/Objective-C++/Swift/assembly/shell/CMake/Python codebase via **static code scan only** (zero code modifications, zero reading of prior audit logs/reports, zero playtests).
 
 ---
 
 ## 1. Adaptation Methodology & Accounting Overview
 
 ### A. Catalog Partition (55 Total `audit-*` Skills)
-- **13 Core Required Lenses** + **14 Applicable Standalone Skills** (27 total): Executed natively in [gem-hydrogen--audit-all-23NOV2026.md](file:///Users/eric/Work/vscode/VeraCrypt/gem-hydrogen--audit-all-23NOV2026.md).
+- **13 Core Required Lenses** + **14 Applicable Standalone Skills** (27 total): Executed natively in [gem-hydrogen--audit-all-23NOV2026.md](file://<HOME>/Work/vscode/VeraCrypt/gem-hydrogen--audit-all-23NOV2026.md).
 - **2 Excluded Orchestration / Runtime Skills**:
   - `audit-playtest-app`: Explicitly skipped per user constraint (`Don't rum playtest`).
   - `audit-multiagent-consensus`: Not applicable in a single-agent audit run.

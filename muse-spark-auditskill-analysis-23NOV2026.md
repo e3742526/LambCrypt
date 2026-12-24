@@ -3,7 +3,7 @@
 Date: 23 NOV 2026
 Task: adapt unrelated agent skills to a VeraCrypt data-protection audit; record what was adapted, what check was performed, what it found, and what could not be used.
 Method: code-scan only; no prior logs/audit MDs read; no playtest; no broad security scan.
-Companion: [musespark-audit-all-23NOV2026.md](/Users/eric/Work/vscode/VeraCrypt/musespark-audit-all-23NOV2026.md)
+Companion: [musespark-audit-all-23NOV2026.md](<HOME>/Work/vscode/VeraCrypt/musespark-audit-all-23NOV2026.md)
 
 ## 1. Catalog status
 

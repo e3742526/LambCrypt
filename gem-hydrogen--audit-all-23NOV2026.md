@@ -1,6 +1,6 @@
 # LambCrypt (VeraCrypt Derivative) — Full Static Code Audit Report (`gem-hydrogen--audit-all-23NOV2026`)
 
-> **Scope Notice**: Report-only static code scan of `/Users/eric/Work/vscode/VeraCrypt` (`main` @ `954a10b9`). Zero source, build, configuration, or VCS state changes were made. No prior audit logs, bug logs, migration notes, or remediation plans were read. Playtest (`audit-playtest-app`) and destructive runtime/exploitation drills were explicitly excluded.
+> **Scope Notice**: Report-only static code scan of `<HOME>/Work/vscode/VeraCrypt` (`main` @ `954a10b9`). Zero source, build, configuration, or VCS state changes were made. No prior audit logs, bug logs, migration notes, or remediation plans were read. Playtest (`audit-playtest-app`) and destructive runtime/exploitation drills were explicitly excluded.
 
 ---
 
@@ -20,13 +20,13 @@ All 13 core `agent-skills` audit lenses and 14 applicable standalone audit skill
 
 ## Scope
 
-- **Repository / Branch / Commit**: `/Users/eric/Work/vscode/VeraCrypt` (`LambCrypt`, forked from VeraCrypt `f38c8090`), branch `main`, commit `954a10b9` (1,004 files under `src/`).
+- **Repository / Branch / Commit**: `<HOME>/Work/vscode/VeraCrypt` (`LambCrypt`, forked from VeraCrypt `f38c8090`), branch `main`, commit `954a10b9` (1,004 files under `src/`).
 - **Prompt / Session Rules Applied**: Code-scan only; report-only (no edits); no reading of `BUGLOG.md`, `FSKIT-MIGRATION.md`, `SECURITY-REPAIR-PLAN.md`, `SOURCE-AUDIT-2026-11-21.md`, or `Tests/README-macos-lifecycle.md`; no playtest execution; defensive data & network security scans only.
 - **Required Lenses Invoked (13)**:
   `audit-architecture-seam`, `audit-dataflow-cascade`, `audit-compliance-posture`, `audit-dataflow-concurrency`, `audit-dataflow-integrity`, `audit-dataflow-input-output`, `audit-invariant-sync`, `audit-negative-space`, `audit-reliability`, `audit-security`, `audit-dataflow-state-transition`, `audit-dataflow-temporal`, `audit-workflow-gui`.
 - **Applicable Standalone Skills Invoked (14)**:
   `audit-security-repo-triage`, `audit-security-repo-posture`, `audit-deadcode-cleanup`, `audit-dependency-criticality`, `audit-failsafe-readiness`, `audit-recovery-idempotency`, `audit-operator-signal`, `audit-memory-lifecycle`, `audit-resource-lifecycle`, `audit-performance-profile`, `audit-optimization-opportunities`, `audit-contract-internalapi`, `audit-pipeline-externalapi`, `audit-testsuite-economics`.
-- **Unrelated / Domain-Adapted Skills (26)**: Documented in full in [gem-hydrogen--auditskill-analysis-23NOV2026.md](file:///Users/eric/Work/vscode/VeraCrypt/gem-hydrogen--auditskill-analysis-23NOV2026.md).
+- **Unrelated / Domain-Adapted Skills (26)**: Documented in full in [gem-hydrogen--auditskill-analysis-23NOV2026.md](file://<HOME>/Work/vscode/VeraCrypt/gem-hydrogen--auditskill-analysis-23NOV2026.md).
 - **Skills Not Executed / Issues Encountered**:
   1. **`agent-skills` MCP Index Staleness**: `search_skills` returned `semantic_available: false`, `fallback_reason: "index_stale"`; deterministic lexical fallback (`audit_suite`) plus direct catalog inspection of `010_audit/` was used to guarantee zero missed skills.
   2. **`audit-playtest-app` Skipped**: Excluded per explicit user instruction (`Don't rum playtest`).

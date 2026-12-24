@@ -6,7 +6,7 @@ Method: read-only static code scan of `src/` via agent workflow (5 sweep agents 
 Bans honored: prior `*.log`, session logs, prior audit MDs (`*AUDIT*.md`, `SECURITY-REPAIR-PLAN.md`, `BUGLOG.md`) deliberately NOT read; no corroboration against them
 Scanners: broad SAST / secret-scanner / dependency scan SKIPPED per instruction and tool absence — recorded as gap, not as pass
 Live network: reachability/TLS of `github.com`, `veracrypt.io`, `cdburnerxp.se` NOT tested (read-only scan); assumed OS-browser-handled
-Workspace: `/Users/eric/Work/vscode/VeraCrypt`
+Workspace: `<HOME>/Work/vscode/VeraCrypt`
 
 ## 0. Scope and protective question
 

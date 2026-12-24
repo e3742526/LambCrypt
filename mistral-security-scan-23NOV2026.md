@@ -2,7 +2,7 @@
 
 **Report ID:** `mistral-security-scan-23NOV2026`
 **Date:** 23 November 2026
-**Repository:** `/Users/eric/Work/vscode/VeraCrypt` at HEAD `954a10b9`
+**Repository:** `<HOME>/Work/vscode/VeraCrypt` at HEAD `954a10b9`
 **Scope:** the **entire** codebase — Windows kernel driver, boot chain, Windows GUI trio + COM elevation, Linux/macOS elevation & cross-platform core, crypto layer, smartcard/token surfaces, vendored libraries' usage sites, installer/parser surfaces. Not limited to FSKit; FSKit/Fuse interfaces were re-checked only as they touch the audited surfaces.
 **Method:** 6 independent read-only security auditors, each running the `audit-security` catalog skill (SEC taxonomy); the kernel-driver, Windows-GUI and cross-platform agents additionally ran `audit-security-vuln-harness` (EX-1..EX-4 exploitability ladder — rung-3 survivors only; rejects have their failing rung named).
 **Discipline:** static code scan only. No builds, no runs, no tests, no fuzzing, **no playtest**. No web/CVE lookups (version evidence is from the tree only). No prior audit reports or bug logs were used as evidence (BUGLOG.md, FSKIT-MIGRATION.md, SECURITY-REPAIR-PLAN.md, SOURCE-AUDIT-2026-11-21.md, mistral-audit-all-23NOV2026.md, mistral-auditskill-analysis-23NOV2026.md, Tests/README-macos-lifecycle.md excluded). Headline evidence was chair-verified verbatim against the source (marked ✓).
