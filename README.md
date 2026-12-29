@@ -554,3 +554,9 @@ documentation are the property of their respective owners.
 - [LambCrypt bug log](BUGLOG.md)
 - [LambCrypt releases](https://github.com/e3742526/LambCrypt/releases)
 - [Upstream VeraCrypt documentation](https://veracrypt.io/en/Documentation.html)
+
+## Document maintenance
+
+Stewardship pass 2026-12-29: reviewed root audit files (all November
+2026) and `docs/patch-logs/` (December 2026) — all inside the
+November/December keep window. Nothing archived.
