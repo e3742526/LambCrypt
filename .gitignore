@@ -58,6 +58,14 @@ signing.local.env
 *.keychain
 *.keychain-db
 
+# Only the upstream public certificates and test fixtures are versioned.
+!/src/Signing/GlobalSign_R3Cross.cer
+!/src/Signing/GlobalSign_SHA256_EV_CodeSigning_CA.cer
+!/src/Signing/TestCertificate/idrix_SHA256TestRootCA.crt
+!/src/Signing/TestCertificate/idrix_Sha256CodeSign.pfx
+!/src/Signing/TestCertificate/idrix_TestRootCA.crt
+!/src/Signing/TestCertificate/idrix_codeSign.pfx
+
 # wxWidgets Linux build artifacts
 src/wxrelease
 src/wxdebug
@@ -72,26 +80,32 @@ src/Build/Packaging/arch/*.log
 src/.vs
 
 src/Boot/Windows/obj
-src/Boot/Windows/Release
-src/Boot/Windows/Release_AES
-src/Boot/Windows/Release_AES_SHA2
-src/Boot/Windows/Release_Camellia
-src/Boot/Windows/Release_Camellia_SHA2
-src/Boot/Windows/Release_Serpent
-src/Boot/Windows/Release_Serpent_SHA2
-src/Boot/Windows/Release_SHA2
-src/Boot/Windows/Release_Twofish
-src/Boot/Windows/Release_Twofish_SHA2
-src/Boot/Windows/Rescue
-src/Boot/Windows/Rescue_AES
-src/Boot/Windows/Rescue_AES_SHA2
-src/Boot/Windows/Rescue_Camellia
-src/Boot/Windows/Rescue_Camellia_SHA2
-src/Boot/Windows/Rescue_Serpent
-src/Boot/Windows/Rescue_Serpent_SHA2
-src/Boot/Windows/Rescue_SHA2
-src/Boot/Windows/Rescue_Twofish
-src/Boot/Windows/Rescue_Twofish_SHA2
+# Keep the boot resources used by Common.rc visible, ignore other outputs.
+/src/Boot/Windows/Release/*
+/src/Boot/Windows/Release_AES/*
+/src/Boot/Windows/Release_AES_SHA2/*
+/src/Boot/Windows/Release_Camellia/*
+/src/Boot/Windows/Release_Camellia_SHA2/*
+/src/Boot/Windows/Release_Serpent/*
+/src/Boot/Windows/Release_Serpent_SHA2/*
+/src/Boot/Windows/Release_SHA2/*
+/src/Boot/Windows/Release_Twofish/*
+/src/Boot/Windows/Release_Twofish_SHA2/*
+/src/Boot/Windows/Rescue/*
+/src/Boot/Windows/Rescue_AES/*
+/src/Boot/Windows/Rescue_AES_SHA2/*
+/src/Boot/Windows/Rescue_Camellia/*
+/src/Boot/Windows/Rescue_Camellia_SHA2/*
+/src/Boot/Windows/Rescue_Serpent/*
+/src/Boot/Windows/Rescue_Serpent_SHA2/*
+/src/Boot/Windows/Rescue_SHA2/*
+/src/Boot/Windows/Rescue_Twofish/*
+/src/Boot/Windows/Rescue_Twofish_SHA2/*
+!/src/Boot/Windows/Release*/BootLoader.com.gz
+!/src/Boot/Windows/Release*/BootSector.bin
+!/src/Boot/Windows/Release/Decompressor.com
+!/src/Boot/Windows/Rescue*/BootLoader.com.gz
+!/src/Boot/Windows/Rescue*/BootSector.bin
 
 src/Common/Debug
 src/Common/obj_driver_debug
@@ -147,8 +161,26 @@ src/Setup/PortableRelease
 src/SetupDLL/Debug
 src/SetupDLL/Release
 
-# Local audit report & non-critical privacy/hygiene ignores
+# Private working files and root audit exports
+/.private-output/
+/*[Aa][Uu][Dd][Ii][Tt]*.md
+/*-security-scan-*.md
 PUBLIC_RELEASE_AUDIT_REPORT.md
+
+# Existing project records only. Keep new working reports private.
+!/SOURCE-AUDIT-2026-11-21.md
+!/codex-audit-aggregation-23NOV2026.md
+!/codex-audit-all-23NOV2026.md
+!/codex-auditskill-analysis-23NOV2026.md
+!/gem-hydrogen--audit-all-23NOV2026.md
+!/gem-hydrogen--auditskill-analysis-23NOV2026.md
+!/mistral-audit-all-23NOV2026.md
+!/mistral-auditskill-analysis-23NOV2026.md
+!/mistral-security-scan-23NOV2026.md
+!/muse-spark-auditskill-analysis-23NOV2026.md
+!/musespark-audit-all-23NOV2026.md
+
+# Local environment and tools
 ._*
 .env
 .env.local

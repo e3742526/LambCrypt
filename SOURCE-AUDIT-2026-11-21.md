@@ -47,7 +47,7 @@ Rounding up to the sector size can also wrap. `ToUInt64` rejects only `UINT64_MA
 
 The user gets a volume of a size they never asked for, with no error. A script that computes sizes and gets one wrong ends up with a silently tiny or huge container.
 
-**Reproduce (harness on the real `StringConverter`):** the harness is `/private/tmp/claude-501/-Users-eric-Work-vscode-VeraCrypt/fd951dc9-9af3-42a1-bdce-5402af6882f8/scratchpad/audit/h/size_parse.cpp`. It copies the CLI suffix logic line for line and links the real `src/Platform` sources:
+**Reproduce (harness on the real `StringConverter`):** the harness is `size_parse.cpp`. It copies the CLI suffix logic line for line and links the real `src/Platform` sources:
 
 ```sh
 FILES=($(find src/Platform -maxdepth 2 -name '*.cpp' ! -name RequesterAccess.cpp))
@@ -88,7 +88,7 @@ ls -l /tmp/t.hc     # about 1 MiB plus headers, not the 16 EiB that was typed
 2. That volume cannot be mounted. Every VeraCrypt UI rejects negative PIMs, and PIM 0 means 500,000 rounds, so the header never decrypts. Data written by the integrator is effectively lost.
 3. `pim = 4294968` wraps to **15,704** iterations, far fewer than the caller expects.
 
-**Reproduce (the real function, compiled from `Pkcs5.c`):** the harness is `/private/tmp/claude-501/-Users-eric-Work-vscode-VeraCrypt/fd951dc9-9af3-42a1-bdce-5402af6882f8/scratchpad/audit/h/pim_iterations.c`. It extracts `get_argon2_params` and `get_pkcs5_iteration_count` verbatim with `awk` and compiles them with `-fwrapv`:
+**Reproduce (the real function, compiled from `Pkcs5.c`):** the harness is `pim_iterations.c`. It extracts `get_argon2_params` and `get_pkcs5_iteration_count` verbatim with `awk` and compiles them with `-fwrapv`:
 
 ```
 SHA-512  pim=0         iterations(int)=500000       as uint32=500000

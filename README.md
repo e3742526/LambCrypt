@@ -151,8 +151,10 @@ regression check.
 - LambCrypt does not build or test the inherited Windows code. Windows
   changes in [BUGLOG.md](BUGLOG.md) are marked as not compiled. On Windows,
   use [VeraCrypt](https://veracrypt.io/).
-- Third-party audits of this fork are recorded in the repository root, for
-  example [SOURCE-AUDIT-2026-11-21.md](SOURCE-AUDIT-2026-11-21.md).
+- Historical reviews include [the November 2026 source audit](SOURCE-AUDIT-2026-11-21.md).
+  Save new audit reports and raw logs in the ignored `.private-output/`
+  directory. Record verified fixes in [BUGLOG.md](BUGLOG.md) without local
+  paths or personal details.
 
 # Installing LambCrypt
 
@@ -284,8 +286,8 @@ earlier version of LambCrypt.
 
 Without `-b`, the script builds wxWidgets statically from source. It
 expects the wxWidgets sources next to the checkout: if `src` is
-`/Users/joe/Projects/LambCrypt/src`, wxWidgets goes in
-`/Users/joe/Projects/wxWidgets-3.2.10` by default.
+`$HOME/Projects/LambCrypt/src`, wxWidgets goes in
+`$HOME/Projects/wxWidgets-3.2.10` by default.
 
 Use the [local signing template](src/Setup/MacOSX/signing.env.example) to set
 signing values outside the checkout. Keep certificates and their private keys
