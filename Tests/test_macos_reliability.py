@@ -42,7 +42,9 @@ def main():
 #include <wx/cmdline.h>
 #include <wx/filename.h>
 #include <cassert>
+#include <fstream>
 #include <iostream>
+#include <set>
 using namespace std;
 namespace VeraCrypt {
 FilePath Application::GetConfigFilePath(const wxString &, bool) { return FilePath("favorites.xml"); }
@@ -198,6 +200,9 @@ void Check() {
     cout << "PASS: device access modes, permission change, dismount and file routing\n";
 }
 }
+// Used by the favorites and command-line checks below.
+wxString UserInterface::ExceptionToMessage(const exception &) { return "no driver"; }
+""" + section("Main/UserInterface.cpp", "static wstring NormalizeVolumePathKey", "void UserInterface::MountAllDeviceHostedVolumes") + r"""
 namespace FavoriteBatch {
 struct BusyScope { explicit BusyScope(void *) {} };
 struct FavoritePasswordCache { static void Clear() {} };
@@ -216,14 +221,16 @@ struct UserInterface {
         shared_ptr<VolumeInfo> existing = make_shared<VolumeInfo>();
         bool unavailable = false;
         bool mountFails = false;
+        bool driverMissing = false;
         int mounts = 0;
         shared_ptr<VolumeInfo> GetMountedVolume(const VolumePath &path) {
             if (unavailable && path == VolumePath("/a")) throw VolumeDiscoveryFailed(SRC_POS, L"/a");
             return path == VolumePath("/a") ? existing : nullptr;
         }
         shared_ptr<VolumeInfo> MountVolume(MountOptions &options) {
-            assert(*options.Path == VolumePath("/b"));
             ++mounts;
+            if (driverMissing && *options.Path != VolumePath("/b")) throw KernelExfatDriverUnavailable(SRC_POS);
+            assert(*options.Path == VolumePath("/b"));
             if (mountFails) throw runtime_error("mount failed");
             auto result = make_shared<VolumeInfo>();
             result->Protection = VolumeProtection::None;
@@ -236,12 +243,45 @@ struct UserInterface {
     wxString warning;
     void ShowWarning(const wxString &message) { warning = message; }
     bool ResolveFavoriteMountPoint(MountOptions &) { return true; }
-    shared_ptr<VolumeInfo> MountVolume(MountOptions &, bool = true) { abort(); }
+    shared_ptr<VolumeInfo> MountBatchVolume(MountOptions &, bool = true) { abort(); }
     shared_ptr<VolumeInfo> MountVolumeWithProtectionRecovery(MountOptions &, const PasswordException &) { abort(); }
-    void MountAllFavoriteVolumes(MountOptions &, VolumeInfoList &);
+    void MountAllFavoriteVolumes(MountOptions &, AutoMountResult &);
 };
 """ + section("Main/UserInterface.cpp", "#ifdef VC_MACOSX_FSKIT\n\tstatic bool FavoriteMountSatisfied", "shared_ptr <VolumeInfo> UserInterface::MountVolume (") + r"""
+// One volume without a kernel driver must not stop the volumes after it, and a
+// later pass must not unlock it again unless its filesystem is not needed.
+void CheckDriverErrors() {
+    assert(mkdir("devices", 0700) == 0 && symlink("devices", "devices-link") == 0);
+    auto missing = make_shared<FavoriteVolume>(VolumePath("devices/c"), DirectoryPath(), 1, false, false);
+    auto alias = make_shared<FavoriteVolume>(VolumePath("devices-link/c"), DirectoryPath(), 2, false, false);
+    auto good = make_shared<FavoriteVolume>(VolumePath("/b"), DirectoryPath(), 3, false, false);
+    ofstream("devices/c").put('x');
+    for (auto f : {missing, alias, good}) f->Automatic = true;
+    for (bool interactive : {false, true}) {
+        FavoriteVolume::SaveList({missing, alias, good});
+        UserInterface ui;
+        ui.Preferences.NonInteractive = !interactive;
+        ui.client.driverMissing = true;
+        MountOptions options;
+        AutoMountResult result;
+        ui.MountAllFavoriteVolumes(options, result);
+        assert(ui.client.mounts == 2 && result.Volumes.size() == 1);
+        assert(result.DriverErrors.size() == 1 && result.DriverErrors.front().Contains("devices/c: no driver"));
+        ui.MountAllFavoriteVolumes(options, result);
+        assert(ui.client.mounts == 3 && result.Volumes.size() == 2 && result.DriverErrors.size() == 1);
+        assert(result.HasDriverError(VolumePath("devices/c")) && !result.HasDriverError(VolumePath("/b")));
+        // Attaching without a filesystem needs no driver, so it is still tried.
+        missing->Automatic = false;
+        FavoriteVolume::SaveList({missing});
+        ui.MountAllFavoriteVolumes(options, result);
+        assert(ui.client.mounts == 4);
+        missing->Automatic = true;
+    }
+    FavoriteVolume::SaveList({});
+    cout << "PASS: missing filesystem driver skips one volume, once, and keeps completed mounts\n";
+}
 void Check() {
+    CheckDriverErrors();
     UserInterface ui;
     auto current = ui.client.existing;
     current->Path = VolumePath("/a");
@@ -255,13 +295,13 @@ void Check() {
         FavoriteVolume::SaveList({first, second});
         ui.client.mounts = 0;
         bool failed = false;
-        VolumeInfoList mounted;
-        try { ui.MountAllFavoriteVolumes(options, mounted); }
+        AutoMountResult result;
+        try { ui.MountAllFavoriteVolumes(options, result); }
         catch (const ErrorMessage &e) {
             failed = true;
             assert(e.operator wxString().Contains("/a"));
         }
-        assert(failed == !satisfied && ui.client.mounts == 1 && mounted.size() == 1);
+        assert(failed == !satisfied && ui.client.mounts == 1 && result.Volumes.size() == 1);
     };
     current->Discovery = VolumeInfo::ImageAbsent;
     check(false);
@@ -270,10 +310,10 @@ void Check() {
     ui.client.unavailable = true;
     check(false);
     ui.client.mountFails = true;
-    VolumeInfoList none;
+    AutoMountResult none;
     try { ui.MountAllFavoriteVolumes(options, none); assert(false); }
     catch (const runtime_error &) {}
-    assert(none.empty() && ui.warning.Contains("/a"));
+    assert(none.Volumes.empty() && ui.warning.Contains("/a"));
     ui.client.mountFails = false;
     ui.client.unavailable = false;
     current->Discovery = VolumeInfo::ImageAttached;
@@ -312,7 +352,12 @@ struct FSKitDeviceAccessDenied {};
 struct CommandId { enum Enum { AutoMountDevices, AutoMountFavorites, AutoMountDevicesFavorites, MountVolume }; };
 struct Command { CommandId::Enum ArgCommand; MountOptions ArgMountOptions; };
 struct MissingArgument { explicit MissingArgument(const string &) {} };
-struct Application { static void SetExitCode(int) { assert(false); } };
+static UserInterfaceType::Enum interfaceType = UserInterfaceType::Text;
+struct Application {
+    static void SetExitCode(int) { assert(false); }
+    static UserInterfaceType::Enum GetUserInterfaceType() { return interfaceType; }
+};
+static struct { bool StartBackgroundTask; } background, *CmdLine = &background;
 static struct { wxString operator[](const char *key) const { return key; } } LangString;
 static wxString StringFormatter(const wxString &key, const wstring &) { return key; }
 struct UserInterface {
@@ -325,26 +370,33 @@ struct UserInterface {
     MountCore *Core = &client;
     shared_ptr<VolumeInfo> MountVolume(MountOptions &options) { return Core->MountVolume(options); }
     void OpenExplorerWindow(const DirectoryPath &) { assert(false); }
-    int devices = 0, favorites = 0, reports = 0;
-    bool denied = true;
+    int devices = 0, favorites = 0;
+    mutable int reports = 0;
+    bool denied = true, driverMissing = false;
+    mutable int errors = 0;
     bool favoriteFailure = false, warned = false;
     void ShowWarning(const char *) { warned = true; }
-    void ShowInfo(const wxString &) { ++reports; }
-    VolumeInfoList MountAllDeviceHostedVolumes(MountOptions &) {
+    void ShowInfo(const wxString &) const { ++reports; }
+    void ShowError(const wxString &) const { ++errors; }
+    void ReportDriverErrors(const list<wxString> &) const;
+    void ReportMountedVolumes(const VolumeInfoList &) const;
+    void MountAllDeviceHostedVolumes(MountOptions &, AutoMountResult &result) {
         ++devices;
         if (denied) throw FSKitDeviceAccessDenied();
-        return {make_shared<VolumeInfo>()};
+        if (driverMissing) result.AppendDriverError(VolumePath("/c"), KernelExfatDriverUnavailable(SRC_POS));
+        else result.Volumes.push_back(make_shared<VolumeInfo>());
     }
-    void MountAllFavoriteVolumes(MountOptions &, VolumeInfoList &mounted) {
+    void MountAllFavoriteVolumes(MountOptions &, AutoMountResult &result) {
         ++favorites;
-        mounted.push_back(make_shared<VolumeInfo>());
+        result.Volumes.push_back(make_shared<VolumeInfo>());
         if (favoriteFailure) throw runtime_error("favorite failed");
     }
     bool Run(Command &cmdLine) {
         {
-""" + section("Main/UserInterface.cpp", "VolumeInfoList mountedVolumes;", "case CommandId::BackupHeaders:") + r"""
+""" + section("Main/UserInterface.cpp", "AutoMountResult autoMountResult;", "case CommandId::BackupHeaders:") + r"""
     }
 };
+""" + section("Main/UserInterface.cpp", "void UserInterface::ReportDriverErrors", "bool UserInterface::ProcessCommandLine ()") + r"""
 void Check() {
     for (auto mode : {CommandId::AutoMountDevices, CommandId::AutoMountFavorites, CommandId::AutoMountDevicesFavorites}) {
         for (bool denied : {true, false}) {
@@ -366,6 +418,20 @@ void Check() {
     both.favoriteFailure = true;
     try { both.Run(cmd); assert(false); } catch (const runtime_error &) {}
     assert(both.warned && both.devices == 1 && both.favorites == 1 && both.reports == 1);
+    // A missing driver fails the command only after favorites are mounted and
+    // reported. A GUI background task keeps running for the volumes that did mount.
+    for (auto type : {UserInterfaceType::Text, UserInterfaceType::Graphic}) for (bool task : {false, true}) {
+        interfaceType = type;
+        background.StartBackgroundTask = task;
+        UserInterface partial;
+        partial.denied = false;
+        partial.driverMissing = true;
+        bool aborted = false;
+        try { assert(partial.Run(cmd)); } catch (const UserAbort &) { aborted = true; }
+        assert(aborted == !(task && type == UserInterfaceType::Graphic));
+        assert(partial.favorites == 1 && partial.reports == 1 && partial.errors == 1);
+    }
+    interfaceType = UserInterfaceType::Text;
     cmd.ArgCommand = CommandId::MountVolume;
     UserInterface missing;
     try { missing.Run(cmd); assert(false); } catch (const MissingArgument &) {}

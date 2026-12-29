@@ -9,13 +9,21 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import resource
 import shutil
+import signal
 import subprocess
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SAVE = b"existing output must be preserved"
+
+
+def fail_large_writes():
+    """Make the child's writes past 64 bytes fail with EFBIG, below a keyfile's 128."""
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (64, 64))
 
 
 def main():
@@ -30,10 +38,11 @@ def main():
         fixture = work / "volume.hc"
         shutil.copyfile(ROOT / "Tests/test.sha512.hc", fixture)
 
-        def run(*arguments, replies=""):
+        def run(*arguments, replies="", preexec_fn=None):
             return subprocess.run(
                 [binary, "--text", "--random-source=/dev/urandom", *map(str, arguments)],
                 input=replies, capture_output=True, text=True, env=env, timeout=30,
+                preexec_fn=preexec_fn,
             )
 
         def status(result, expected):
@@ -46,6 +55,16 @@ def main():
         assert key.read_bytes() == SAVE
         status(run("--non-interactive", "--force", "--create-keyfile", key), 0)
         assert key.stat().st_size == 128 and key.read_bytes() != SAVE
+
+        # A failed write must neither damage an existing keyfile nor leave a partial one.
+        outputs = work / "outputs"
+        outputs.mkdir()
+        kept = outputs / "keyfile"
+        kept.write_bytes(SAVE)
+        status(run("--non-interactive", "--force", "--create-keyfile", kept, preexec_fn=fail_large_writes), 1)
+        assert kept.read_bytes() == SAVE
+        status(run("--non-interactive", "--create-keyfile", outputs / "new", preexec_fn=fail_large_writes), 1)
+        assert list(outputs.iterdir()) == [kept], "a failed write left a partial file"
 
         link = work / "symlink"
         link.symlink_to(work / "missing")

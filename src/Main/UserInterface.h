@@ -15,6 +15,7 @@
 #define TC_HEADER_Main_UserInterface
 
 #include "System.h"
+#include <set>
 #include "Core/Core.h"
 #include "Main.h"
 #include "CommandLineInterface.h"
@@ -26,6 +27,16 @@
 
 namespace VeraCrypt
 {
+	struct AutoMountResult
+	{
+		VolumeInfoList Volumes;
+		list <wxString> DriverErrors;
+		set <wstring> FailedDriverPaths;
+
+		bool HasDriverError (const VolumePath &path) const;
+		void AppendDriverError (const VolumePath &path, const Exception &error);
+	};
+
 	class UserInterface : public wxApp
 	{
 	public:
@@ -66,9 +77,10 @@ namespace VeraCrypt
 		virtual shared_ptr <VolumeInfo> MountVolume (MountOptions &options, bool tryCachedPasswords = true) const;
 		virtual shared_ptr <VolumeInfo> MountVolumeThread (MountOptions &options) const { return Core->MountVolume (options);}
 		virtual shared_ptr <VolumeInfo> DismountVolumeThread (shared_ptr <VolumeInfo> volume, bool ignoreOpenFiles, bool interactive = true) const { return Core->DismountVolume (volume, ignoreOpenFiles); }
-		virtual VolumeInfoList MountAllDeviceHostedVolumes (MountOptions &options) const;
-		// Appends each new mount, so the caller keeps them if a later favorite fails.
-		virtual void MountAllFavoriteVolumes (MountOptions &options, VolumeInfoList &newMountedVolumes);
+		// Both append each new mount, so the caller keeps them if a later one fails.
+		virtual void MountAllDeviceHostedVolumes (MountOptions &options, AutoMountResult &result) const;
+		virtual void MountAllFavoriteVolumes (MountOptions &options, AutoMountResult &result);
+		virtual void ReportDriverErrors (const list <wxString> &errors) const;
 #ifdef VC_MACOSX_FSKIT
 		virtual bool ResolveFavoriteMountPoint (MountOptions &) const { return true; }
 #endif
@@ -113,6 +125,7 @@ namespace VeraCrypt
 		UserInterface ();
 		void DismountDiscoveredVolumes (const VolumeInfoList &volumes, const list <DirectoryPath> &unresolved,
 			bool ignoreOpenFiles, bool interactive, bool emergencyCleanup = false) const;
+		virtual shared_ptr <VolumeInfo> MountBatchVolume (MountOptions &options, bool tryCachedPasswords = true) const { return MountVolume (options, tryCachedPasswords); }
 		virtual shared_ptr <VolumeInfo> MountVolumeWithProtectionRecovery (MountOptions &options, const PasswordException &protectionError) const { return MountVolume (options); }
 		virtual bool OnExceptionInMainLoop () { throw; }
 		virtual void OnUnhandledException ();
@@ -127,6 +140,8 @@ namespace VeraCrypt
 		UserInterfaceType::Enum InterfaceType;
 
 	private:
+		void ReportMountedVolumes (const VolumeInfoList &volumes) const;
+
 		UserInterface (const UserInterface &);
 		UserInterface &operator= (const UserInterface &);
 	};

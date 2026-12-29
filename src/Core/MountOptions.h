@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -28,6 +29,7 @@ namespace VeraCrypt
 			CachePassword (false),
 #ifdef TC_LINUX
 			MountNtfsWithKernelDriver (false),
+			MountExfatWithKernelDriver (false),
 #endif
 			NoFilesystem (false),
 			NoHardwareCrypto (false),
@@ -58,6 +60,7 @@ namespace VeraCrypt
 		wstring FilesystemType;
 #ifdef TC_LINUX
 		bool MountNtfsWithKernelDriver;
+		bool MountExfatWithKernelDriver;
 #endif
 		shared_ptr <KeyfileList> Keyfiles;
 		shared_ptr <DirectoryPath> MountPoint;

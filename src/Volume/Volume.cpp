@@ -276,7 +276,7 @@ namespace VeraCrypt
 									useBackupHeaders);
 
 								if (protectedVolume.GetType() != VolumeType::Hidden)
-									ParameterIncorrect (SRC_POS);
+									throw ParameterIncorrect (SRC_POS);
 
 								ProtectedRangeStart = protectedVolume.VolumeDataOffset;
 								ProtectedRangeEnd = protectedVolume.VolumeDataOffset + protectedVolume.VolumeDataSize;

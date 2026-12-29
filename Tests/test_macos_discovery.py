@@ -678,7 +678,19 @@ static void SimulateAuxiliaryMount() {
 namespace FSKit {
 static string ReservationDirectory;
 static string ApplicationGroupDirectory() { return ReservationDirectory; }
-''' + resource_path + mount_lifetime + slot_lock + unmount_lock + r'''
+// Present a regular file as a device node so aliases can be tested without root.
+static map<int, pair<mode_t, dev_t>> DeviceNodes;
+static int DeviceNodeStat(int fd, struct stat *state) {
+    const int result = ::fstat(fd, state);
+    const auto node = DeviceNodes.find(fd);
+    if (result == 0 && node != DeviceNodes.end()) {
+        state->st_mode = node->second.first | 0600;
+        state->st_rdev = node->second.second;
+    }
+    return result;
+}
+#define fstat DeviceNodeStat
+''' + resource_path + mount_lifetime + "\n#undef fstat\n" + slot_lock + unmount_lock + r'''
 }
 ''' + mac_reservation + r'''
 #undef throw_sys_if
@@ -998,6 +1010,29 @@ static void CheckBackingReservation(const string &root, const string &image) {
     }
     const int reopened = FSKit::ReserveVolume(root, alias);
     close(reopened);
+}
+static void CheckDeviceReservation(const string &root, const string &image) {
+    // macOS gives /dev/diskN and /dev/rdiskN the same device number.
+    int nodes[3];
+    for (int &node : nodes) {
+        node = open(image.c_str(), O_RDONLY | O_CLOEXEC);
+        Require(node >= 0, "could not open device fixtures");
+    }
+    finally_do_arg(int *, nodes, { for (int i = 0; i < 3; ++i) close(finally_arg[i]); FSKit::DeviceNodes.clear(); });
+    const int block = nodes[0], character = nodes[1], otherDevice = nodes[2];
+    FSKit::DeviceNodes[block] = make_pair(mode_t(S_IFBLK), dev_t(0x1000009));
+    FSKit::DeviceNodes[character] = make_pair(mode_t(S_IFCHR), dev_t(0x1000009));
+    FSKit::DeviceNodes[otherDevice] = make_pair(mode_t(S_IFCHR), dev_t(0x100000a));
+    for (const int first : {block, character}) {
+        const int reservation = FSKit::ReserveVolume(root, first);
+        finally_do_arg(int, reservation, { close(finally_arg); });
+        bool busy = false;
+        try { close(FSKit::ReserveVolume(root, first == block ? character : block)); }
+        catch (const VolumeAlreadyMounted &) { busy = true; }
+        Require(busy, "block and character nodes reserved the same device twice");
+        close(FSKit::ReserveVolume(root, otherDevice));
+    }
+    close(FSKit::ReserveVolume(root, character));
 }
 static void CheckSlotReservation(const string &root) {
     FSKit::ReservationDirectory = root;
@@ -1843,6 +1878,7 @@ int main(int argc, char **argv) {
         CheckExternalEjectCleanup(root, image);
         std::cout << "PASS: external eject cleanup requires known disk absence and the original filesystem under the teardown lock\n";
         CheckBackingReservation(root, image);
+        CheckDeviceReservation(root, image);
         std::cout << "PASS: backing-file reservation, hard-link rejection, independent files, and reuse after release\n";
         CheckSlotReservation(root);
         std::cout << "PASS: explicit slot contention, automatic fallback, and slot reuse after release\n";

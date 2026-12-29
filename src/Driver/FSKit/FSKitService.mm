@@ -219,10 +219,10 @@ namespace VeraCrypt
 				struct stat identity;
 				throw_sys_if (fstat (volumeFd, &identity) != 0);
 				string name;
-				if (S_ISBLK (identity.st_mode))
-					name = "block-" + std::to_string (static_cast <uint64> (identity.st_rdev));
-				else if (S_ISCHR (identity.st_mode))
-					name = "character-" + std::to_string (static_cast <uint64> (identity.st_rdev));
+				// /dev/diskN and /dev/rdiskN are block and character nodes for one
+				// device and share its number, so both must contend for one name.
+				if (S_ISBLK (identity.st_mode) || S_ISCHR (identity.st_mode))
+					name = "device-" + std::to_string (static_cast <uint64> (identity.st_rdev));
 				else
 					name = "file-" + std::to_string (static_cast <uint64> (identity.st_dev))
 						+ "-" + std::to_string (static_cast <uint64> (identity.st_ino));

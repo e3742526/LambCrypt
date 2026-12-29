@@ -10,6 +10,20 @@ Unix and CI changes.
 
 Based on TrueCrypt, freely available at [http://www.truecrypt.org/](http://www.truecrypt.org/).
 
+## Upstream changes since the fork
+
+Upstream `master` was last compared on December 29, 2026, at
+[39a1287b](https://github.com/veracrypt/VeraCrypt/commit/39a1287b0f8f98f488602f1daed03920d876bbb4).
+Start the next comparison from there.
+
+| Upstream commit | Status in LambCrypt |
+| --- | --- |
+| [83ee7b51](https://github.com/veracrypt/VeraCrypt/commit/83ee7b51) In-kernel exFAT driver on Linux | Included, with LambCrypt names in the text |
+| [dbdfbdc3](https://github.com/veracrypt/VeraCrypt/commit/dbdfbdc3) Continue auto-mount scans when a filesystem driver is missing | Included, merged by hand with the FSKit favorites and device-access handling |
+| [00774358](https://github.com/veracrypt/VeraCrypt/commit/00774358) Kernel driver options in the mount helper | Included. The test expects the password on standard input, as `mount.lambcrypt` sends it |
+| [1e9a276d](https://github.com/veracrypt/VeraCrypt/commit/1e9a276d), [d4b55291](https://github.com/veracrypt/VeraCrypt/commit/d4b55291) Remove an empty Windows `SetupConfig.ini` | Included. Its test passes under Wine in a MinGW build and fails without the change. Not built with MSVC or run on Windows |
+| Ten translation, Chinese and Russian documentation commits | Not applicable. LambCrypt ships English only |
+
 ## Licensing and the rename
 
 The original [VeraCrypt license, Apache License 2.0 and TrueCrypt License 3.0](License.txt)

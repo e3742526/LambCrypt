@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md.
 """Exercise the production CLI/GUI mount loops with scripted backend outcomes.
 
 Run after building VeraCrypt: python3 Tests/test_backup_header_retry.py
@@ -34,7 +35,7 @@ static void Require (bool condition, const char *message) {
 }
 enum Outcome { Success, Incorrect, KeyfilesIncorrect, MountOptionsIncorrect,
     ProtectionIncorrect, ProtectionKeyfilesIncorrect, BackendFailure, IoFailure,
-    Cancelled, StandardFailure, UnknownFailure };
+    Cancelled, StandardFailure, UnknownFailure, DriverMissing };
 struct UnknownError { int Code; };
 struct Attempt {
     bool Backup, Cached;
@@ -117,6 +118,7 @@ public:
         case Cancelled: throw UserAbort (message, L"cancelled mount");
         case StandardFailure: throw std::runtime_error (message);
         case UnknownFailure: throw UnknownError {42};
+        case DriverMissing: throw KernelExfatDriverUnavailable (message);
         }
         throw std::runtime_error ("invalid outcome");
     }
@@ -129,7 +131,7 @@ public:
 class GraphicUserInterface : public UserInterface {
 public:
     shared_ptr<VolumeInfo> MountVolumeAndHandleProtectionError (MountOptions &, bool &) const;
-    shared_ptr<VolumeInfo> MountVolumeInternal (MountOptions &, bool, bool) const;
+    shared_ptr<VolumeInfo> MountVolumeInternal (MountOptions &, bool, bool, bool = false) const;
     int GetActiveWindow () const { return 0; }
     int GetTopWindow () const { return 0; }
     VolumePath SelectVolumeFile (int) const { throw std::runtime_error ("unexpected file dialog"); }
@@ -200,7 +202,21 @@ static void CheckHeaders (std::initializer_list<bool> expected) {
     size_t i = 0;
     for (bool backup : expected) Require (State.Calls[i++].Backup == backup, "wrong header selected");
 }
+// A batch mount must see a missing kernel driver to go on with the next volume.
+// Everywhere else, the dialog reports it.
+static void CheckDriverError (const char *path) {
+    for (bool batch : {false, true}) {
+        MountOptions options;
+        Reset (options, path, {DriverMissing});
+        bool propagated = false;
+        try { GraphicUserInterface().MountVolumeInternal (options, false, false, batch); }
+        catch (const KernelExfatDriverUnavailable &) { propagated = true; }
+        Require (propagated == batch && bool (State.Error) == !batch, "missing driver reported in the wrong place");
+        CheckHeaders ({false});
+    }
+}
 static void Run (bool gui, const char *path) {
+    if (gui) CheckDriverError (path);
     for (Outcome failure : {BackendFailure, IoFailure, Cancelled, StandardFailure, UnknownFailure}) {
         MountOptions options;
         Reset (options, path, {Incorrect, Incorrect, Incorrect, failure, Success});

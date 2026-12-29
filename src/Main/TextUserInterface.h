@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -61,7 +62,7 @@ namespace VeraCrypt
 		virtual void ListTokenKeyfiles () const;
         virtual void ListSecurityTokenKeyfiles () const;
         virtual void ListEMVTokenKeyfiles () const;
-		virtual VolumeInfoList MountAllDeviceHostedVolumes (MountOptions &options) const;
+		virtual void MountAllDeviceHostedVolumes (MountOptions &options, AutoMountResult &result) const;
 		virtual shared_ptr <VolumeInfo> MountVolume (MountOptions &options, bool tryCachedPasswords = true) const;
 		virtual bool OnInit ();
 #ifndef TC_NO_GUI

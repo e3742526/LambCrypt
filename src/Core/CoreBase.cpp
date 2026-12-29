@@ -113,9 +113,9 @@ namespace VeraCrypt
 		SecureBuffer keyfileBuffer (VolumePassword::MaxSize);
 		RandomNumberGenerator::GetData (keyfileBuffer);
 
-		File keyfile;
-		keyfile.Open (keyfilePath, overwrite ? File::CreateWrite : File::CreateNewWrite);
-		keyfile.Write (keyfileBuffer);
+		// A volume may be created with this keyfile right away, so it must be on disk
+		// before success is reported. A failed overwrite must keep the previous keyfile.
+		File::WriteDurably (keyfilePath, keyfileBuffer, overwrite);
 	}
 
 	VolumeSlotNumber CoreBase::GetFirstFreeSlotNumber (VolumeSlotNumber startFrom) const

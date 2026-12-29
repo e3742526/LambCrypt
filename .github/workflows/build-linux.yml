@@ -29,6 +29,7 @@ on:
       - 'Tests/linux_process_test.cpp'
       - 'Tests/test_stdin_password.py'
       - 'Tests/test_text_overwrite.py'
+      - 'Tests/test_token_export_overwrite.py'
       - 'Tests/test_mount_helper.py'
       - 'Tests/test_linux_mount_point_protection.py'
       - 'Tests/test.*.hc'
@@ -68,6 +69,7 @@ on:
       - 'Tests/linux_process_test.cpp'
       - 'Tests/test_stdin_password.py'
       - 'Tests/test_text_overwrite.py'
+      - 'Tests/test_token_export_overwrite.py'
       - 'Tests/test_mount_helper.py'
       - 'Tests/test_linux_mount_point_protection.py'
       - 'Tests/test.*.hc'
@@ -205,6 +207,9 @@ jobs:
 
     - name: Check text-mode keyfile and header-backup overwrite handling
       run: python3 Tests/test_text_overwrite.py --veracrypt src/Main/lambcrypt
+
+    - name: Check token keyfile export overwrite handling
+      run: python3 Tests/test_token_export_overwrite.py --build-dir src
 
     - name: Install and test LambCrypt GUI .deb packages
       run: |

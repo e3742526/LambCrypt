@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -132,20 +133,18 @@ namespace VeraCrypt
 					}
 				}
 
-				if (keyfileName.Exists())
+				const bool replaceExisting = keyfileName.Exists();
+				if (replaceExisting)
 				{
 					wxString msg = wxString::Format(LangString["KEYFILE_ALREADY_EXISTS"], keyfileName.GetFullPath());
 					if (!Gui->AskYesNo (msg, false, true))
 						return;
 				}
 
-				{
-					FilePath keyfilePath((const wchar_t*) keyfileName.GetFullPath().c_str());
-					File keyfile;
-					keyfile.Open (keyfilePath, File::CreateWrite);
-					keyfile.Write (keyfileBuffer);
-				}
-
+				// The keyfile must be on disk before it is reported as created. Only a
+				// confirmed overwrite may replace a file, and a failed one keeps it.
+				FilePath keyfilePath((const wchar_t*) keyfileName.GetFullPath().c_str());
+				File::WriteDurably (keyfilePath, keyfileBuffer, replaceExisting);
 			}
 			Gui->ShowInfo ("KEYFILE_CREATED");
 		}

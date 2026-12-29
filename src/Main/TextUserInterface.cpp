@@ -1345,9 +1345,21 @@ namespace VeraCrypt
 		if (exportFilePath.IsEmpty())
 			throw UserAbort (SRC_POS);
 
-		File keyfile;
-		keyfile.Open (exportFilePath, File::CreateWrite);
-		keyfile.Write (keyfileDataBuf);
+		// The existing file may be the only copy of another volume's keyfile, so
+		// replace it only with --force or a confirmation, as header backups do.
+		bool replaceExisting = CmdLine->ArgForce;
+		struct stat destination;
+		if (!replaceExisting && lstat (string (exportFilePath).c_str(), &destination) == 0)
+		{
+			if (Preferences.NonInteractive)
+				throw_err (wxString::Format (_("The keyfile '%s' already exists. Use --force to replace it."), wstring (exportFilePath).c_str()));
+			if (!AskYesNo (wxString::Format (_("File '%s' already exists, do you really want to overwrite it?"), wstring (exportFilePath).c_str()), false, true))
+				throw UserAbort (SRC_POS);
+
+			replaceExisting = true;
+		}
+
+		File::WriteDurably (exportFilePath, keyfileDataBuf, replaceExisting);
 	}
 
 	shared_ptr <GetStringFunctor> TextUserInterface::GetAdminPasswordRequestHandler ()
@@ -1514,7 +1526,7 @@ namespace VeraCrypt
         }
     }
 
-	VolumeInfoList TextUserInterface::MountAllDeviceHostedVolumes (MountOptions &options) const
+	void TextUserInterface::MountAllDeviceHostedVolumes (MountOptions &options, AutoMountResult &result) const
 	{
 		while (true)
 		{
@@ -1529,10 +1541,10 @@ namespace VeraCrypt
 
 			options.EMVSupportEnabled = true;
 
-			VolumeInfoList mountedVolumes = UserInterface::MountAllDeviceHostedVolumes (options);
+			UserInterface::MountAllDeviceHostedVolumes (options, result);
 
-			if (!mountedVolumes.empty())
-				return mountedVolumes;
+			if (!result.Volumes.empty() || !result.DriverErrors.empty())
+				return;
 
 			options.Password.reset();
 			options.Pim = -1;

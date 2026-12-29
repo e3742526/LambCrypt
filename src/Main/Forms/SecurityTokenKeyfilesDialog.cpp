@@ -1,3 +1,4 @@
+/* Modified for LambCrypt by the LambCrypt contributors. Changes from VeraCrypt are in the git history; see UPSTREAM.md. */
 /*
  Derived from source code of TrueCrypt 7.1a, which is
  Copyright (c) 2008-2012 TrueCrypt Developers Association and which is governed
@@ -116,9 +117,9 @@ namespace VeraCrypt
 
 					BufferPtr keyfileDataBuf (&keyfileData.front(), keyfileData.size());
 
-					File keyfile;
-					keyfile.Open (*files.front(), File::CreateWrite);
-					keyfile.Write (keyfileDataBuf);
+					// The save dialog has already confirmed any overwrite. A failed export
+					// must not destroy the file it was going to replace.
+					File::WriteDurably (*files.front(), keyfileDataBuf, true);
 				}
 				else
 					break;
