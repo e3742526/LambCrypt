@@ -33,6 +33,11 @@ namespace VeraCrypt
 			uint64 SerialInstanceNumber;
 		};
 
+		// Each request has its own connection and a worker serves one at a time.
+		// Darwin refuses connections beyond the listen backlog instead of
+		// delaying them, and clients report that as an I/O failure.
+		static const int RequestBacklog = SOMAXCONN;
+
 		VolumeIdentity NewVolumeIdentity ();
 		shared_ptr <VolumeInfo> ReadVolumeControl (const string &endpoint);
 		void FlushVolumeControl (const string &endpoint, const VolumeInfo &volume);

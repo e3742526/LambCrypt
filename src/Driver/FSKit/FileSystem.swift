@@ -200,7 +200,7 @@ final class VolumeImage: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperat
         let end = firstFile + files.count
         guard let start = Int(exactly: cookie.rawValue), start <= end,
               cookie == .initial || verifier == Self.directoryVerifier else {
-            return replyHandler(verifier, fs_errorForPOSIXError(Int32(FSError.Code.invalidDirectoryCookie.rawValue)))
+            return replyHandler(verifier, FSError(.invalidDirectoryCookie))
         }
         do {
             // Use the same positions even when FSKit requests attributes and

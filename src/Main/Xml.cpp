@@ -14,10 +14,31 @@
 #include "System.h"
 #include <wx/tokenzr.h>
 #include "Platform/FileStream.h"
+#include "Platform/Finally.h"
 #include "Xml.h"
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace VeraCrypt
 {
+	// Save through a settings file link the user made, so that the atomic
+	// replacement keeps the link. Any other link is left for the writer to
+	// refuse, including a user's link when saving as root.
+	static FilePath ResolveOwnedLink (const FilePath &path)
+	{
+		const string name = path;
+		struct stat link, target;
+		if (lstat (name.c_str(), &link) != 0 || !S_ISLNK (link.st_mode) || link.st_uid != geteuid()
+			|| stat (name.c_str(), &target) != 0 || !S_ISREG (target.st_mode) || target.st_uid != geteuid())
+			return path;
+
+		char *resolved = realpath (name.c_str(), nullptr);
+		throw_sys_sub_if (!resolved, wstring (path));
+		finally_do_arg (char *, resolved, { free (finally_arg); });
+		return FilePath (string (resolved));
+	}
+
 	XmlParser::XmlParser (const FilePath &fileName)
 	{
 		make_shared_auto (File, file);
@@ -167,7 +188,7 @@ namespace VeraCrypt
 			const auto size = MemOutStream->GetSize();
 			if (!buf || !buf->GetBufferStart() || size == 0 || size > buf->GetBufferSize())
 				throw ExternalException (SRC_POS, wstring (Destination));
-			File::WriteDurably (Destination, ConstBufferPtr (reinterpret_cast <uint8 *> (buf->GetBufferStart()), size), true);
+			File::WriteDurably (ResolveOwnedLink (Destination), ConstBufferPtr (reinterpret_cast <uint8 *> (buf->GetBufferStart()), size), true);
 
 			TextOutStream.reset();
 			MemOutStream.reset();

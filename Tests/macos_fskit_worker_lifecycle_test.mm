@@ -101,7 +101,7 @@ int main (int argc, char **argv)
 		const FSKit::UnixSocketAddress address (endpoint);
 		if (slotReservation < 0 || directory < 0 || listener < 0
 			|| ::bind (listener, address.Get(), address.Length) != 0
-			|| chmod (endpoint.c_str(), 0600) != 0 || listen (listener, 8) != 0)
+			|| chmod (endpoint.c_str(), 0600) != 0 || listen (listener, FSKit::RequestBacklog) != 0)
 			return 1;
 		Record ("socket-ready");
 

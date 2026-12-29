@@ -75,17 +75,28 @@ void CheckPersistence() {
     assert(!autoOptions.MountPoint && !autoOptions.NoFilesystem && autoOptions.SlotNumber == 5);
     FavoriteVolume::SaveList(list);
     assert(FavoriteVolume::LoadList().back()->Automatic);
-    assert(symlink("favorites.xml", "alias.xml") == 0);
-    try {
-        XmlWriter failed(FilePath("alias.xml"));
-        failed.WriteNode(XmlNode(L"wrong"));
-        failed.Close();
-        assert(false);
-    } catch (const SystemException &) {}
+    auto refused = [](const char *name) {
+        try {
+            XmlWriter failed{FilePath(name)};
+            failed.WriteNode(XmlNode(L"wrong"));
+            failed.Close();
+        } catch (const SystemException &) { return true; }
+        return false;
+    };
+    // A dangling link and a link to another owner's file are not followed.
+    assert(symlink("missing.xml", "dangling.xml") == 0 && refused("dangling.xml"));
+    assert(symlink("/etc/hosts", "foreign.xml") == 0 && refused("foreign.xml"));
+    assert(chmod(".", 0500) == 0 && refused("favorites.xml") && chmod(".", 0700) == 0);
     assert(FavoriteVolume::LoadList().size() == 3);
+    // A settings file kept elsewhere and linked into place stays linked.
+    assert(symlink("favorites.xml", "alias.xml") == 0 && !refused("alias.xml"));
+    struct stat link;
+    assert(lstat("alias.xml", &link) == 0 && S_ISLNK(link.st_mode));
+    ifstream saved("favorites.xml");
+    assert(string(istreambuf_iterator<char>(saved), {}).find("wrong") != string::npos);
     FavoriteVolume::SaveList({});
     assert(!path.IsFile());
-    cout << "PASS: abandoned XML, failed save, custom and legacy paths, attach-only, automatic and deletion\n";
+    cout << "PASS: abandoned XML, failed save, linked settings, custom and legacy paths, attach-only, automatic and deletion\n";
 }
 
 namespace FolderTest {

@@ -728,7 +728,7 @@ namespace VeraCrypt
 			bool workerStarted = false;
 			try
 			{
-				throw_sys_if (chmod (endpoint.c_str(), 0600) != 0 || listen (listener, 8) != 0);
+				throw_sys_if (chmod (endpoint.c_str(), 0600) != 0 || listen (listener, RequestBacklog) != 0);
 				VolumeInfo info;
 				info.SlotNumber = slot;
 				const VolumeIdentity identity = NewVolumeIdentity ();

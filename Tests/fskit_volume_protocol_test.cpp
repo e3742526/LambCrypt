@@ -175,7 +175,7 @@ int main (int argc, char **argv)
 	const int listener = socket (AF_UNIX, SOCK_STREAM, 0);
 	const FSKit::UnixSocketAddress address (argv[2]);
 	if (listener < 0 || ::bind (listener, address.Get(), address.Length) != 0
-		|| chmod (argv[2], 0600) != 0 || listen (listener, 8) != 0)
+		|| chmod (argv[2], 0600) != 0 || listen (listener, FSKit::RequestBacklog) != 0)
 		return 2;
 
 	const FSKit::VolumeIdentity identity = FSKit::NewVolumeIdentity ();

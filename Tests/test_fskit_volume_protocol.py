@@ -136,7 +136,7 @@ struct Client {
             let (_, invalidEntries, error) = enumerate(at: cookie, verifier: verifier)
             guard let error else { fatalError("invalid directory continuation was accepted") }
             let osError = error as NSError
-            precondition(invalidEntries.isEmpty && osError.domain == NSPOSIXErrorDomain &&
+            precondition(invalidEntries.isEmpty && osError.domain == FSKitErrorDomain &&
                          osError.code == FSError.Code.invalidDirectoryCookie.rawValue, "wrong invalid directory cookie error")
         }
     }
@@ -492,6 +492,21 @@ def check_reply_deadline(work, generation, serial):
             assert 0 < len(response.readall()) < length, "the unread reply did not reach its deadline"
 
 
+def check_concurrent_requests(work):
+    # FSKit issues requests concurrently. Occupy the worker with one silent
+    # connection; every later one must queue rather than be refused.
+    with serve(work, 33):
+        clients = [socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(33)]
+        try:
+            for index, client in enumerate(clients):
+                client.setblocking(False)
+                status = client.connect_ex(str(work / "io"))
+                assert status in (0, errno.EINPROGRESS), f"request {index + 1}: {errno.errorcode.get(status, status)}"
+        finally:
+            for client in clients:
+                client.close()
+
+
 def check_control_client_failures(work):
     endpoint = work / "io"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
@@ -710,6 +725,7 @@ def main():
                 packet = struct.pack("<IIQII16s", SIGNATURE, 2, offset, len(data), 0, reopened_id)
                 assert exchange(work, packet) == struct.pack("<II", 0, len(data)) + data
         check_positioned_write_failures(work)
+        check_concurrent_requests(work)
         not_private = work / "not-private"
         not_private.mkdir()
         not_private.chmod(0o755)
